@@ -58,7 +58,10 @@ export async function updateVisibilityAction(
     .from('evaluations')
     .update({ visibility, shared_team_id: sharedTeamId })
     .eq('id', evaluationId)
-  if (error) throw new Error(error.message)
+  if (error) {
+    console.error('[evaluations]', error.message)
+    throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+  }
 
   revalidatePath(`/results/${evaluationId}`)
   revalidatePath('/dashboard/history')

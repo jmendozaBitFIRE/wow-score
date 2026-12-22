@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/password'
 
 export type ProfileState = { error?: string; success?: string } | undefined
 
@@ -38,7 +39,7 @@ export async function changePasswordAction(
   const confirm = (formData.get('confirm_password') as string | null) ?? ''
 
   if (!current) return { error: 'Escribe tu contraseña actual.' }
-  if (next.length < 6) return { error: 'La nueva contraseña debe tener al menos 6 caracteres.' }
+  if (next.length < MIN_PASSWORD_LENGTH) return { error: PASSWORD_TOO_SHORT }
   if (next !== confirm) return { error: 'Las contraseñas nuevas no coinciden.' }
   if (next === current) return { error: 'La nueva contraseña debe ser diferente a la actual.' }
 

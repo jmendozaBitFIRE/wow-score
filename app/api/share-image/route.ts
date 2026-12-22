@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { extractAdImagePath, isPathInFolder } from '@/lib/storage-path'
+import { storageFileHeaders } from '@/lib/file-signature'
 
 // Sirve el archivo de una evaluación SIN sesión, para /share/[id] — el bucket
 // `ad-images` es privado, así que /api/image (que exige auth) no sirve aquí.
@@ -16,7 +18,7 @@ export async function GET(request: Request) {
   const admin = createAdminClient()
   const { data: evaluation } = await admin
     .from('evaluations')
-    .select('image_url, visibility')
+    .select('image_url, visibility, company_id')
     .eq('id', evaluationId)
     .single()
 
@@ -24,21 +26,17 @@ export async function GET(request: Request) {
     return new NextResponse('Not Found', { status: 404 })
   }
 
-  let path: string | undefined
-  try {
-    path = new URL(evaluation.image_url).pathname.split('/ad-images/')[1]
-  } catch {
+  // La ruta tiene que estar dentro de la carpeta de la empresa dueña de la
+  // evaluación: así una evaluación no puede apuntar a archivos de otra empresa.
+  const path = extractAdImagePath(evaluation.image_url)
+  if (!path || !isPathInFolder(path, evaluation.company_id)) {
     return new NextResponse('Not Found', { status: 404 })
   }
-  if (!path) return new NextResponse('Not Found', { status: 404 })
 
   const { data, error } = await admin.storage.from('ad-images').download(path)
   if (error || !data) return new NextResponse('Not Found', { status: 404 })
 
   return new NextResponse(await data.arrayBuffer(), {
-    headers: {
-      'Content-Type': data.type || 'application/octet-stream',
-      'Cache-Control': 'public, max-age=3600',
-    },
+    headers: storageFileHeaders(data.type, 'public, max-age=3600'),
   })
 }

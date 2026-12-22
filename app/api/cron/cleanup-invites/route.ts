@@ -6,7 +6,10 @@ import { createAdminClient } from '@/lib/supabase/admin'
 const PENDING_INVITE_TTL_DAYS = 7
 
 export async function GET(request: Request) {
-  if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+  // Sin CRON_SECRET configurado no se ejecuta nunca: si no, la comparación
+  // sería contra "Bearer undefined" y cualquiera podría dispararlo.
+  const secret = process.env.CRON_SECRET
+  if (!secret || secret.length < 16 || request.headers.get('authorization') !== `Bearer ${secret}`) {
     return new NextResponse('Unauthorized', { status: 401 })
   }
 
@@ -20,7 +23,8 @@ export async function GET(request: Request) {
     .lt('created_at', cutoff)
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    console.error('[cron/cleanup-invites] error:', error.message)
+    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 
   let deleted = 0

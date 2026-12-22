@@ -118,6 +118,7 @@ CREATE INDEX ON evaluations(created_at DESC);
 CREATE INDEX ON evaluations(visibility);
 CREATE INDEX ON evaluation_ratings(evaluation_id);
 CREATE INDEX ON evaluation_ratings(company_id);
+CREATE UNIQUE INDEX evaluation_ratings_evaluation_user_key ON evaluation_ratings(evaluation_id, user_id);
 CREATE INDEX ON teams(company_id);
 CREATE INDEX ON team_members(profile_id);
 
@@ -152,12 +153,12 @@ CREATE POLICY "company_select" ON companies
 CREATE POLICY "profiles_select" ON profiles
   FOR SELECT USING (company_id = get_my_company_id());
 
--- evaluations: el usuario ve lo suyo, lo compartido con su equipo o company, o lo público
+-- evaluations: el usuario ve lo suyo o lo compartido con su equipo o company.
+-- Lo "público" NO se lista por la API: /share/[id] lo sirve desde el servidor.
 CREATE POLICY "evaluations_select" ON evaluations
-  FOR SELECT USING (
+  FOR SELECT TO authenticated USING (
     profile_id = auth.uid()
     OR (visibility = 'company' AND company_id = get_my_company_id())
-    OR visibility = 'public'
     OR (visibility = 'team' AND shared_team_id IN (SELECT team_id FROM team_members WHERE profile_id = auth.uid()))
   );
 
@@ -169,9 +170,14 @@ CREATE POLICY "evaluations_insert" ON evaluations
 CREATE POLICY "evaluation_ratings_select" ON evaluation_ratings
   FOR SELECT USING (company_id = get_my_company_id());
 
--- evaluation_ratings: el usuario solo inserta en su propia company
+-- evaluation_ratings: el usuario califica a su nombre, en su company, y solo
+-- análisis de su company que puede ver
 CREATE POLICY "evaluation_ratings_insert" ON evaluation_ratings
-  FOR INSERT WITH CHECK (company_id = get_my_company_id());
+  FOR INSERT TO authenticated WITH CHECK (
+    user_id = auth.uid()
+    AND company_id = get_my_company_id()
+    AND EXISTS (SELECT 1 FROM evaluations e WHERE e.id = evaluation_id AND e.company_id = get_my_company_id())
+  );
 
 -- teams/team_members: cualquiera de la compañía puede leer; las escrituras
 -- pasan por Server Actions con el cliente admin (mismo patrón que profiles).
@@ -211,14 +217,79 @@ CREATE POLICY "profiles_update_admin" ON profiles
   FOR UPDATE WITH CHECK (is_admin());
 
 -- ============================================================
--- FUNCIÓN ADMIN (solo service_role)
+-- SEGURIDAD: funciones del servidor, límites y permisos
+-- (igual que supabase/migrations/20261222_seguridad.sql)
 -- ============================================================
-CREATE OR REPLACE FUNCTION set_admin(target_user_id uuid, admin_value boolean)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
+-- No hay función para dar admin: se hace en el SQL Editor con
+-- UPDATE profiles SET is_admin = true WHERE email = '...';
+-- (La antigua set_admin la podía llamar cualquiera por la API.)
+
+-- Las funciones nuevas no son ejecutables por cualquiera por defecto.
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated;
+
+-- El navegador sin sesión no lee ni escribe ninguna tabla.
+REVOKE ALL ON companies, profiles, evaluations, evaluation_ratings, plan_prices, teams, team_members FROM anon;
+
+-- Créditos: descuento atómico antes de llamar a la IA; devolución si falla.
+CREATE OR REPLACE FUNCTION consume_credit(p_company uuid)
+RETURNS text LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE v_kind text;
 BEGIN
-  UPDATE profiles SET is_admin = admin_value WHERE id = target_user_id;
+  UPDATE companies SET trial_credits = trial_credits - 1, trial_used = true
+   WHERE id = p_company AND trial_credits > 0 RETURNING 'trial' INTO v_kind;
+  IF v_kind IS NULL THEN
+    UPDATE companies SET monthly_credits = monthly_credits - 1
+     WHERE id = p_company AND monthly_credits > 0 RETURNING 'monthly' INTO v_kind;
+  END IF;
+  RETURN v_kind;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION refund_credit(p_company uuid, p_kind text)
+RETURNS void LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF p_kind = 'trial' THEN
+    UPDATE companies SET trial_credits = trial_credits + 1 WHERE id = p_company;
+  ELSIF p_kind = 'monthly' THEN
+    UPDATE companies SET monthly_credits = monthly_credits + 1 WHERE id = p_company;
+  END IF;
+END;
+$$;
+
+-- Límite de peticiones por usuario (ventana fija).
+CREATE TABLE rate_limits (
+  key          text        NOT NULL,
+  window_start timestamptz NOT NULL,
+  count        int         NOT NULL DEFAULT 0,
+  PRIMARY KEY (key, window_start)
+);
+ALTER TABLE rate_limits ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON rate_limits FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON rate_limits TO service_role;
+
+CREATE OR REPLACE FUNCTION check_rate_limit(p_key text, p_max int, p_window_seconds int)
+RETURNS boolean LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE
+  v_window timestamptz := to_timestamp(floor(extract(epoch FROM now()) / p_window_seconds) * p_window_seconds);
+  v_count int;
+BEGIN
+  INSERT INTO rate_limits (key, window_start, count) VALUES (p_key, v_window, 1)
+  ON CONFLICT (key, window_start) DO UPDATE SET count = rate_limits.count + 1
+  RETURNING count INTO v_count;
+  IF random() < 0.01 THEN
+    DELETE FROM rate_limits WHERE window_start < now() - interval '1 day';
+  END IF;
+  RETURN v_count <= p_max;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION consume_credit(uuid)             FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION refund_credit(uuid, text)        FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION check_rate_limit(text, int, int) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION consume_credit(uuid)             TO service_role;
+GRANT  EXECUTE ON FUNCTION refund_credit(uuid, text)        TO service_role;
+GRANT  EXECUTE ON FUNCTION check_rate_limit(text, int, int) TO service_role;
 
 -- ============================================================
 -- MIGRACIÓN PARA BD EXISTENTE
@@ -232,6 +303,7 @@ $$;
 -- ALTER TABLE plan_prices ADD COLUMN trial_credits int NOT NULL DEFAULT 1;
 -- ALTER TABLE companies ADD COLUMN trial_end timestamptz;
 -- Plan único (2026-11-17): ver supabase/migrations/20261117_plan_unico.sql
+-- Seguridad (2026-12-22): ver supabase/migrations/20261222_seguridad.sql
 -- ALTER TABLE evaluations ADD COLUMN provider text NOT NULL DEFAULT 'openai' CHECK (provider IN ('openai','claude'));
 -- CREATE TABLE evaluation_ratings (
 --   id             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),

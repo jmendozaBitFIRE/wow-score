@@ -97,7 +97,7 @@ describe('removeMemberAction', () => {
 
   it('no borra al usuario si la reasignación falla', async () => {
     state.reassignError = { message: 'db error' }
-    await expect(removeMemberAction('member-1')).rejects.toThrow('db error')
+    await expect(removeMemberAction('member-1')).rejects.toThrow(/no se pudo completar/i)
     expect(state.deletedUserId).toBeNull()
   })
 })

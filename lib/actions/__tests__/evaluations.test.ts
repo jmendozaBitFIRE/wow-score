@@ -97,7 +97,7 @@ describe('updateVisibilityAction', () => {
 
   it('propaga el error si el update falla', async () => {
     state.updateError = { message: 'boom' }
-    await expect(updateVisibilityAction('eval-1', 'company')).rejects.toThrow('boom')
+    await expect(updateVisibilityAction('eval-1', 'company')).rejects.toThrow(/no se pudo completar/i)
   })
 
   it('rechaza visibility="team" sin teamId', async () => {

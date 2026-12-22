@@ -43,6 +43,11 @@ const state = vi.hoisted(() => ({
   generateAlternativeImageCalls: 0,
   altImageThrows: false,
   altUploadError: null as string | null,
+  rateLimitAllowed: true,
+  consumeResult: 'monthly' as string | null,
+  consumeError: null as string | null,
+  rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
+  signedPaths: [] as string[],
 }))
 
 // ─────────────────────────────────────────────────────────────
@@ -99,10 +104,24 @@ vi.mock('@/lib/supabase/admin', () => ({
       }
       return {}
     },
+    rpc: (name: string, args: Record<string, unknown>) => {
+      state.rpcCalls.push({ name, args })
+      if (name === 'check_rate_limit') return Promise.resolve({ data: state.rateLimitAllowed, error: null })
+      if (name === 'consume_credit') {
+        return Promise.resolve(
+          state.consumeError
+            ? { data: null, error: { message: state.consumeError } }
+            : { data: state.consumeResult, error: null }
+        )
+      }
+      return Promise.resolve({ data: null, error: null })
+    },
     storage: {
       from: () => ({
-        createSignedUrl: () =>
-          Promise.resolve({ data: { signedUrl: 'https://signed.example/img.png' }, error: null }),
+        createSignedUrl: (path: string) => {
+          state.signedPaths.push(path)
+          return Promise.resolve({ data: { signedUrl: 'https://signed.example/img.png' }, error: null })
+        },
         upload: () =>
           Promise.resolve({ data: null, error: state.altUploadError ? { message: state.altUploadError } : null }),
       }),
@@ -197,7 +216,14 @@ beforeEach(() => {
   state.generateAlternativeImageCalls = 0
   state.altImageThrows = false
   state.altUploadError = null
+  state.rateLimitAllowed = true
+  state.consumeResult = 'monthly'
+  state.consumeError = null
+  state.rpcCalls = []
+  state.signedPaths = []
 })
+
+const rpcNames = () => state.rpcCalls.map((c) => c.name)
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -382,5 +408,85 @@ describe('POST /api/analyze — imagen de sugerencia alternativa', () => {
 
     const body = await res.json()
     expect(body.sugerencia_alternativa_imagen_path).toBeNull()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// POST /api/analyze — seguridad (auditoría 2026-12)
+// ─────────────────────────────────────────────────────────────
+describe('POST /api/analyze — archivos de otra empresa (A2)', () => {
+  it.each([
+    ['otra empresa', 'https://x.supabase.co/storage/v1/object/public/ad-images/company-2/user-9/1-a.png'],
+    ['otro usuario de la misma empresa', 'https://x.supabase.co/storage/v1/object/public/ad-images/company-1/user-2/1-a.png'],
+    ['ruta con ..', 'https://x.supabase.co/storage/v1/object/public/ad-images/company-1/user-1/../../company-2/user-9/1-a.png'],
+    ['ruta codificada con %2e%2e', 'https://x.supabase.co/storage/v1/object/public/ad-images/company-1/user-1/%2e%2e/%2e%2e/company-2/x.png'],
+  ])('rechaza %s con 403 sin firmar la URL ni gastar crédito', async (_label, image_url) => {
+    const res = await POST(makeRequest({ ...VALID_BODY, image_url }))
+    expect(res.status).toBe(403)
+    expect(state.signedPaths).toEqual([])
+    expect(rpcNames()).not.toContain('consume_credit')
+    expect(state.callOpenAICalls + state.callClaudeCalls).toBe(0)
+  })
+
+  it('acepta su propio archivo', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1)
+    const res = await POST(makeRequest(VALID_BODY))
+    expect(res.status).toBe(200)
+    expect(state.signedPaths).toEqual(['company-1/user-1/123-test.png'])
+  })
+})
+
+describe('POST /api/analyze — créditos y límite de peticiones (A3)', () => {
+  it('descuenta el crédito de forma atómica antes de llamar a la IA', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1)
+    await POST(makeRequest(VALID_BODY))
+    expect(rpcNames()).toEqual(['check_rate_limit', 'consume_credit'])
+    expect(state.rpcCalls[1].args).toEqual({ p_company: 'company-1' })
+  })
+
+  it('si el descuento atómico no encuentra créditos (carrera), responde 403 sin llamar a la IA', async () => {
+    state.consumeResult = null
+    const res = await POST(makeRequest(VALID_BODY))
+    expect(res.status).toBe(403)
+    expect(state.callOpenAICalls + state.callClaudeCalls).toBe(0)
+    expect(state.insertedEvaluation).toBeNull()
+  })
+
+  it('si la base falla al descontar, no llama a la IA', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.consumeError = 'function consume_credit does not exist'
+    const res = await POST(makeRequest(VALID_BODY))
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(await res.json())).not.toContain('consume_credit')
+    expect(state.callOpenAICalls + state.callClaudeCalls).toBe(0)
+  })
+
+  it('si fallan ambos proveedores, devuelve el crédito', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.consumeResult = 'trial'
+    state.openaiThrowsError = true
+    state.claudeThrowsError = true
+    const res = await POST(makeRequest(VALID_BODY))
+    expect(res.status).toBe(502)
+    expect(state.rpcCalls.at(-1)).toEqual({ name: 'refund_credit', args: { p_company: 'company-1', p_kind: 'trial' } })
+  })
+
+  it('con éxito no devuelve el crédito', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1)
+    await POST(makeRequest(VALID_BODY))
+    expect(rpcNames()).not.toContain('refund_credit')
+  })
+
+  it('responde 429 cuando se pasa del límite de peticiones', async () => {
+    state.rateLimitAllowed = false
+    const res = await POST(makeRequest(VALID_BODY))
+    expect(res.status).toBe(429)
+    expect(state.rpcCalls[0]).toEqual({
+      name: 'check_rate_limit',
+      args: { p_key: 'analyze:user-1', p_max: 6, p_window_seconds: 60 },
+    })
+    expect(rpcNames()).not.toContain('consume_credit')
+    expect(state.callOpenAICalls + state.callClaudeCalls).toBe(0)
   })
 })

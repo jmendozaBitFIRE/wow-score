@@ -8,8 +8,10 @@ import { rateEvaluationAction } from '../ratings'
 const state = vi.hoisted(() => ({
   sessionUser: { id: 'user-1' } as { id: string } | null,
   profile: { company_id: 'company-1' } as { company_id: string } | null,
+  // Lo que RLS deja ver al usuario (null = no la ve)
+  evaluation: { id: 'eval-1', company_id: 'company-1' } as { id: string; company_id: string } | null,
   insertedRow: null as Record<string, unknown> | null,
-  insertError: null as { message: string } | null,
+  insertError: null as { message: string; code?: string } | null,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -24,6 +26,15 @@ vi.mock('@/lib/supabase/server', () => ({
             select: () => ({
               eq: () => ({
                 single: () => Promise.resolve({ data: state.profile, error: null }),
+              }),
+            }),
+          }
+        }
+        if (table === 'evaluations') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () => Promise.resolve({ data: state.evaluation, error: null }),
               }),
             }),
           }
@@ -44,6 +55,7 @@ vi.mock('@/lib/supabase/server', () => ({
 beforeEach(() => {
   state.sessionUser = { id: 'user-1' }
   state.profile = { company_id: 'company-1' }
+  state.evaluation = { id: 'eval-1', company_id: 'company-1' }
   state.insertedRow = null
   state.insertError = null
 })
@@ -51,17 +63,17 @@ beforeEach(() => {
 describe('rateEvaluationAction', () => {
   it('rechaza sin sesión', async () => {
     state.sessionUser = null
-    await expect(rateEvaluationAction('eval-1', 5)).rejects.toThrow(/no autorizado/i)
+    expect(await rateEvaluationAction('eval-1', 5)).toEqual({ error: expect.stringMatching(/no autorizado/i) })
     expect(state.insertedRow).toBeNull()
   })
 
   it.each([0, 6, -1, 3.5])('rechaza rating fuera de 1-5 (%s)', async (rating) => {
-    await expect(rateEvaluationAction('eval-1', rating)).rejects.toThrow(/1 y 5/)
+    expect(await rateEvaluationAction('eval-1', rating)).toEqual({ error: expect.stringMatching(/1 y 5/) })
     expect(state.insertedRow).toBeNull()
   })
 
   it('inserta la calificación con datos válidos y respeta RLS (createClient, no admin)', async () => {
-    await rateEvaluationAction('eval-1', 4)
+    expect(await rateEvaluationAction('eval-1', 4)).toEqual({ ok: true })
     expect(state.insertedRow).toEqual({
       evaluation_id: 'eval-1',
       company_id: 'company-1',
@@ -70,8 +82,27 @@ describe('rateEvaluationAction', () => {
     })
   })
 
-  it('propaga el error si el insert falla (p. ej. RLS deniega la escritura)', async () => {
+  it('no permite calificar un análisis que el usuario no puede ver', async () => {
+    state.evaluation = null
+    expect(await rateEvaluationAction('eval-ajena', 4)).toEqual({ error: 'Análisis no encontrado.' })
+    expect(state.insertedRow).toBeNull()
+  })
+
+  it('no permite calificar un análisis de otra empresa', async () => {
+    state.evaluation = { id: 'eval-1', company_id: 'company-2' }
+    expect(await rateEvaluationAction('eval-1', 4)).toEqual({ error: 'Análisis no encontrado.' })
+    expect(state.insertedRow).toBeNull()
+  })
+
+  it('si ya calificó (índice único), avisa sin exponer el error de la base', async () => {
+    state.insertError = { message: 'duplicate key value violates unique constraint', code: '23505' }
+    expect(await rateEvaluationAction('eval-1', 3)).toEqual({ error: 'Ya calificaste este análisis.' })
+  })
+
+  it('cualquier otro error de la base se muestra genérico', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     state.insertError = { message: 'new row violates row-level security policy' }
-    await expect(rateEvaluationAction('eval-1', 3)).rejects.toThrow(/row-level security/)
+    const result = await rateEvaluationAction('eval-1', 3)
+    expect(result).toEqual({ error: 'No se pudo guardar la calificación.' })
   })
 })
