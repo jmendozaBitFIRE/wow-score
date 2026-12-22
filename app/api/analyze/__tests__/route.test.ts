@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   } as Record<string, unknown> | null,
   insertedEvaluation: null as Record<string, unknown> | null,
   openaiResult: {
+    model: 'gpt-6.2-sol',
     score: 80,
     breakdown: { insight: 8, claridad: 8, stopping: 8, simplicidad: 8, pert: 8, adapt: 8, emocion: 8, recordacion: 8, estetica: 8, relevancia: 8 },
     targetFit: { tono: 10, codigo_visual: 10, legibilidad: 10, motivador_psicologico: 10, relevancia_cultural: 10 },
@@ -27,6 +28,7 @@ const state = vi.hoisted(() => ({
     outputTokens: 50,
   },
   claudeResult: {
+    model: 'claude-sonnet-5-6',
     score: 90,
     breakdown: { insight: 9, claridad: 9, stopping: 9, simplicidad: 9, pert: 9, adapt: 9, emocion: 9, recordacion: 9, estetica: 9, relevancia: 9 },
     targetFit: { tono: 10, codigo_visual: 10, legibilidad: 10, motivador_psicologico: 10, relevancia_cultural: 10 },
@@ -36,6 +38,8 @@ const state = vi.hoisted(() => ({
   callClaudeCalls: 0,
   openaiThrowsInvalidResponse: false,
   claudeThrowsInvalidResponse: false,
+  openaiThrowsError: false,
+  claudeThrowsError: false,
   generateAlternativeImageCalls: 0,
   altImageThrows: false,
   altUploadError: null as string | null,
@@ -113,6 +117,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 vi.mock('@/lib/ai-providers', () => {
   class InvalidModelResponseError extends Error {
     readonly rawText: string
+    costUsd: number | null = 0.002
     constructor(rawText: string) {
       super('El modelo no devolvió un JSON válido.')
       this.name = 'InvalidModelResponseError'
@@ -126,12 +131,18 @@ vi.mock('@/lib/ai-providers', () => {
       if (state.openaiThrowsInvalidResponse) {
         return Promise.reject(new InvalidModelResponseError('respuesta no-json de openai'))
       }
+      if (state.openaiThrowsError) {
+        return Promise.reject(new Error('404 The model `gpt-6.2-sol` does not exist'))
+      }
       return Promise.resolve(state.openaiResult)
     },
     callClaude: () => {
       state.callClaudeCalls++
       if (state.claudeThrowsInvalidResponse) {
         return Promise.reject(new InvalidModelResponseError('respuesta no-json de claude'))
+      }
+      if (state.claudeThrowsError) {
+        return Promise.reject(new Error('529 overloaded_error'))
       }
       return Promise.resolve(state.claudeResult)
     },
@@ -179,6 +190,8 @@ beforeEach(() => {
   state.insertedEvaluation = null
   state.callOpenAICalls = 0
   state.callClaudeCalls = 0
+  state.openaiThrowsError = false
+  state.claudeThrowsError = false
   state.openaiThrowsInvalidResponse = false
   state.claudeThrowsInvalidResponse = false
   state.generateAlternativeImageCalls = 0
@@ -227,38 +240,100 @@ describe('POST /api/analyze — selección de proveedor A/B', () => {
 })
 
 // ─────────────────────────────────────────────────────────────
-// POST /api/analyze — respuesta de IA no parseable como JSON
+// POST /api/analyze — respaldo entre proveedores
 // ─────────────────────────────────────────────────────────────
-describe('POST /api/analyze — InvalidModelResponseError', () => {
-  it('responde 502 con mensaje genérico y loguea provider + rawText sin exponerlo al cliente', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1) // fuerza provider = 'openai'
+describe('POST /api/analyze — respaldo entre proveedores', () => {
+  it('si OpenAI devuelve JSON inválido, reintenta con Claude y guarda provider="claude"', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1) // primario = openai
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     state.openaiThrowsInvalidResponse = true
+    state.profile = { company_id: 'company-1', is_admin: true }
 
     const res = await POST(makeRequest(VALID_BODY))
-    expect(res.status).toBe(502)
+    expect(res.status).toBe(200)
 
     const body = await res.json()
-    expect(body.error).toBe('El análisis falló, intenta de nuevo.')
-    expect(JSON.stringify(body)).not.toContain('respuesta no-json de openai')
-
+    expect(body.provider).toBe('claude')
+    expect(body.wow_base_score).toBe(90)
+    expect(state.callOpenAICalls).toBe(1)
+    expect(state.callClaudeCalls).toBe(1)
+    expect(state.insertedEvaluation?.provider).toBe('claude')
+    expect(state.insertedEvaluation?.feedback_json).toMatchObject({
+      model: 'claude-sonnet-5-6',
+      fallback_from: 'openai',
+    })
+    // se registra el fallo con el rawText, sin exponerlo al cliente
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       expect.stringContaining('[analyze]'),
       expect.objectContaining({ provider: 'openai', rawText: 'respuesta no-json de openai' })
     )
-    expect(state.insertedEvaluation).toBeNull()
+    expect(JSON.stringify(body)).not.toContain('respuesta no-json de openai')
+    // costo: intento fallido (0.002) + claude (sin costUsd en el mock → null)
+    expect(body.cost_usd).toBeNull()
   })
 
-  it('responde 502 también cuando falla Claude', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.9) // fuerza provider = 'claude'
+  it('si Claude falla por un error del API, reintenta con OpenAI y suma el costo del intento fallido', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9) // primario = claude
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.claudeThrowsError = true
+    state.profile = { company_id: 'company-1', is_admin: true }
+
+    const res = await POST(makeRequest(VALID_BODY))
+    expect(res.status).toBe(200)
+
+    const body = await res.json()
+    expect(body.provider).toBe('openai')
+    expect(state.callClaudeCalls).toBe(1)
+    expect(state.callOpenAICalls).toBe(1)
+    expect(state.insertedEvaluation?.feedback_json).toMatchObject({
+      model: 'gpt-6.2-sol',
+      fallback_from: 'claude',
+    })
+    // un error del API no trae costo: texto openai (0.01) + imagen (0.04)
+    expect(body.cost_usd).toBeCloseTo(0.05)
+  })
+
+  it('suma el costo del intento fallido con JSON inválido al total', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9) // primario = claude
     vi.spyOn(console, 'error').mockImplementation(() => {})
     state.claudeThrowsInvalidResponse = true
+    state.profile = { company_id: 'company-1', is_admin: true }
+
+    const res = await POST(makeRequest(VALID_BODY))
+    const body = await res.json()
+
+    // claude fallido (0.002) + openai (0.01) + imagen (0.04)
+    expect(body.cost_usd).toBeCloseTo(0.052)
+  })
+
+  it('sin fallo no hay respaldo: fallback_from queda en null', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1)
+
+    await POST(makeRequest(VALID_BODY))
+
+    expect(state.callClaudeCalls).toBe(0)
+    expect(state.insertedEvaluation?.feedback_json).toMatchObject({ model: 'gpt-6.2-sol', fallback_from: null })
+  })
+
+  it('si fallan ambos proveedores, responde 502 con mensaje genérico y no guarda la evaluación', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1)
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.openaiThrowsInvalidResponse = true
+    state.claudeThrowsError = true
 
     const res = await POST(makeRequest(VALID_BODY))
     expect(res.status).toBe(502)
 
     const body = await res.json()
     expect(body.error).toBe('El análisis falló, intenta de nuevo.')
+    expect(JSON.stringify(body)).not.toContain('529')
+    expect(state.callOpenAICalls).toBe(1)
+    expect(state.callClaudeCalls).toBe(1)
+    expect(state.insertedEvaluation).toBeNull()
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[analyze]'),
+      expect.objectContaining({ provider: 'claude', message: '529 overloaded_error' })
+    )
   })
 })
 

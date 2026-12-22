@@ -8,7 +8,7 @@ import {
 } from '@/lib/wow-formulas'
 import {
   callOpenAI, callClaude, generateAlternativeImage, InvalidModelResponseError,
-  type AIProviderResult, type CreativeInput,
+  type AIProvider, type AIProviderResult, type CreativeInput,
 } from '@/lib/ai-providers'
 import { getScriptExtension, extractScriptText } from '@/lib/extract-text'
 
@@ -100,6 +100,30 @@ Responde ÚNICAMENTE con un JSON válido, sin texto adicional, sin markdown:
   "veredicto": string,
   "sugerencia_alternativa": string
 }`
+}
+
+// Registra por qué falló un proveedor sin exponer detalles al cliente.
+// evaluationId: aún no existe — el fallo ocurre antes del insert en `evaluations`.
+function logProviderFailure(provider: AIProvider, err: unknown) {
+  if (err instanceof InvalidModelResponseError) {
+    console.error('[analyze] respuesta de IA no parseable como JSON tras reintentos', {
+      provider,
+      evaluationId: null,
+      rawText: err.rawText,
+    })
+    return
+  }
+  console.error('[analyze] fallo al llamar al proveedor de IA', {
+    provider,
+    evaluationId: null,
+    message: err instanceof Error ? err.message : String(err),
+  })
+}
+
+// Un intento que devolvió respuestas inválidas sí se facturó: su costo viaja
+// en el error para sumarlo al total de la evaluación.
+function failedCostUsd(err: unknown): number {
+  return err instanceof InvalidModelResponseError ? err.costUsd ?? 0 : 0
 }
 
 export async function POST(request: Request) {
@@ -268,30 +292,38 @@ export async function POST(request: Request) {
     input = { kind: 'image', url: signedData.signedUrl }
   }
 
-  // ── 6. Llamar al proveedor de IA (A/B) ────────────────────
+  // ── 6. Llamar al proveedor de IA (A/B con respaldo) ───────
+  // Se elige un proveedor al azar (A/B). Si falla por cualquier motivo
+  // (caída, límite de uso, modelo apagado, rechazo o JSON inválido tras
+  // reintentos), el análisis se intenta una vez con el otro proveedor antes
+  // de responder error. Lo que se haya gastado en el intento fallido se suma
+  // al costo de la evaluación.
   const systemPrompt = buildSystemPrompt(medio, objetivo, formula, genero, edad, nse, input.kind === 'text')
-  const provider: 'openai' | 'claude' = Math.random() < 0.5 ? 'openai' : 'claude'
+  const primaryProvider: AIProvider = Math.random() < 0.5 ? 'openai' : 'claude'
+  const fallbackProvider: AIProvider = primaryProvider === 'openai' ? 'claude' : 'openai'
+  const callProvider = (p: AIProvider) =>
+    p === 'openai' ? callOpenAI(systemPrompt, input) : callClaude(systemPrompt, input)
 
+  let provider: AIProvider = primaryProvider
   let result: AIProviderResult
+  let failedAttemptCostUsd = 0
+  let fallbackFrom: AIProvider | null = null
   try {
-    result = provider === 'openai'
-      ? await callOpenAI(systemPrompt, input)
-      : await callClaude(systemPrompt, input)
-  } catch (err) {
-    if (err instanceof InvalidModelResponseError) {
-      // evaluationId: aún no existe — el fallo ocurre antes del insert en `evaluations`.
-      console.error('[analyze] respuesta de IA no parseable como JSON tras reintentos', {
-        provider,
-        evaluationId: null,
-        rawText: err.rawText,
-      })
+    result = await callProvider(primaryProvider)
+  } catch (primaryErr) {
+    logProviderFailure(primaryProvider, primaryErr)
+    failedAttemptCostUsd += failedCostUsd(primaryErr)
+    provider = fallbackProvider
+    fallbackFrom = primaryProvider
+    try {
+      result = await callProvider(fallbackProvider)
+    } catch (fallbackErr) {
+      logProviderFailure(fallbackProvider, fallbackErr)
       return NextResponse.json(
         { error: 'El análisis falló, intenta de nuevo.' },
         { status: 502 }
       )
     }
-    const message = err instanceof Error ? err.message : `Error al llamar a ${provider}`
-    return NextResponse.json({ error: message }, { status: 502 })
   }
 
   // ── 7. Target Fit Multiplier (WTM 3.1) ────────────────────
@@ -334,7 +366,7 @@ export async function POST(request: Request) {
       console.error('[analyze] alt image generation failed:', err instanceof Error ? err.message : err)
     }
   }
-  const totalCostUsd = result.costUsd != null ? result.costUsd + altImageCostUsd : null
+  const totalCostUsd = result.costUsd != null ? result.costUsd + altImageCostUsd + failedAttemptCostUsd : null
 
   // ── 8. Guardar en evaluations ─────────────────────────────
   const { data: evaluation, error: dbError } = await createAdminClient()
@@ -361,6 +393,8 @@ export async function POST(request: Request) {
         wow_base_score: wowBaseScore,
         target_fit: { dimensiones: result.targetFit, score: targetFitScore, wtm },
         tokens: { input: result.inputTokens, output: result.outputTokens },
+        model: result.model,
+        fallback_from: fallbackFrom,
       },
     })
     .select('id, created_at')

@@ -35,7 +35,10 @@ export interface ParsedAnalysis {
   sugerencia_alternativa: string
 }
 
+export type AIProvider = 'openai' | 'claude'
+
 export interface AIProviderResult {
+  model: string
   score: number
   breakdown: Dimensiones
   targetFit: TargetFitDimensiones
@@ -45,14 +48,32 @@ export interface AIProviderResult {
   outputTokens: number
 }
 
+// ── Modelos ─────────────────────────────────────────────────
+// Revisados el 2026-12-22 contra la documentación oficial:
+// - OpenAI apagó dall-e-3 el 2026-05-12 y apaga gpt-4o el 2027-01-14.
+//   gpt-6.2-sol es el reemplazo que OpenAI recomienda para gpt-5/o3 y cuesta
+//   lo mismo por token que Claude Sonnet 5.6, así que el A/B sigue parejo.
+//   https://developers.openai.com/api/docs/deprecations
+// - claude-sonnet-4-6 sigue activo (retiro no antes del 2027-02-17), pero
+//   claude-sonnet-5-6 es más barato por token y se garantiza hasta al menos
+//   el 2027-12-21. https://platform.claude.com/docs/en/models/overview
+// - gpt-image-2.6-flare es la variante rápida del modelo de imagen vigente
+//   (Sunburst cuesta igual pero tarda ~3x más).
+//   https://developers.openai.com/api/docs/guides/image-generation
+export const OPENAI_ANALYSIS_MODEL = 'gpt-6.2-sol'
+export const CLAUDE_ANALYSIS_MODEL = 'claude-sonnet-5-6'
+export const OPENAI_IMAGE_MODEL = 'gpt-image-2.6-flare'
+
 // Precios públicos por 1M tokens (entrada/salida), en USD — estimado, no
 // facturación real de la cuenta. Actualizar si el proveedor cambia precios.
-const PRICING_PER_MILLION_TOKENS: Record<'openai' | 'claude', { input: number; output: number }> = {
-  openai: { input: 2.5, output: 10 },
-  claude: { input: 3, output: 15 },
+// El razonamiento (thinking / reasoning tokens) se cobra como salida y ya
+// viene incluido en el conteo de tokens de salida de ambos proveedores.
+const PRICING_PER_MILLION_TOKENS: Record<AIProvider, { input: number; output: number }> = {
+  openai: { input: 2, output: 10 }, // gpt-6.2-sol (contexto corto)
+  claude: { input: 2, output: 10 }, // claude-sonnet-5-6
 }
 
-function estimateCostUsd(provider: 'openai' | 'claude', inputTokens: number, outputTokens: number): number {
+export function estimateCostUsd(provider: AIProvider, inputTokens: number, outputTokens: number): number {
   const pricing = PRICING_PER_MILLION_TOKENS[provider]
   return (inputTokens * pricing.input + outputTokens * pricing.output) / 1_000_000
 }
@@ -83,11 +104,24 @@ function creativeClaudeContent(input: CreativeInput) {
 
 export class InvalidModelResponseError extends Error {
   readonly rawText: string
+  // Costo estimado de los intentos fallidos (sí se facturan). Lo llena
+  // callOpenAI/callClaude al agotar reintentos.
+  costUsd: number | null = null
 
   constructor(rawText: string) {
     super('El modelo no devolvió un JSON válido.')
     this.name = 'InvalidModelResponseError'
     this.rawText = rawText
+  }
+}
+
+// El modelo se negó a responder (filtro de seguridad). Reintentar con el
+// mismo modelo no sirve, así que se corta de inmediato y la ruta prueba con
+// el otro proveedor.
+export class ModelRefusalError extends Error {
+  constructor(provider: AIProvider) {
+    super(`El modelo de ${provider} rechazó la solicitud.`)
+    this.name = 'ModelRefusalError'
   }
 }
 
@@ -142,6 +176,7 @@ interface ModelCallResult {
 // Cada intento es una llamada real (y facturable), así que el uso de tokens
 // se acumula entre reintentos para que el costo estimado sea preciso.
 async function callWithJsonRetry(
+  provider: AIProvider,
   systemPrompt: string,
   callModel: (systemPrompt: string) => Promise<ModelCallResult>
 ): Promise<{ parsed: ParsedAnalysis; inputTokens: number; outputTokens: number }> {
@@ -157,6 +192,9 @@ async function callWithJsonRetry(
       return { parsed: parseModelJSON(rawText), inputTokens, outputTokens }
     } catch (err) {
       if (!(err instanceof InvalidModelResponseError) || attempt >= RETRY_DELAYS_MS.length) {
+        if (err instanceof InvalidModelResponseError) {
+          err.costUsd = estimateCostUsd(provider, inputTokens, outputTokens)
+        }
         throw err
       }
       prompt = reinforceJsonInstruction(prompt)
@@ -166,30 +204,41 @@ async function callWithJsonRetry(
 }
 
 // La estandarización de resultados (hasta 5 fortalezas + 5 oportunidades muy
-// detalladas + veredicto de 120-200 palabras) puede superar fácilmente los
-// 800 tokens que bastaban con el formato viejo (3 items cortos) — con ese
-// límite la respuesta se corta a mitad de un string y el JSON queda inválido,
-// y los reintentos no ayudan porque repiten el mismo max_tokens.
-const MAX_OUTPUT_TOKENS = 2400
+// detalladas + veredicto de 120-200 palabras) ocupa ~1,500-2,000 tokens de
+// salida. Los modelos actuales además razonan antes de responder, y ese
+// razonamiento cuenta dentro del mismo límite: sin margen la respuesta se
+// corta a mitad del JSON. Solo se cobra lo que se usa, no el límite.
+// (Arriba de ~21k tokens el SDK de Anthropic exige streaming.)
+const MAX_OUTPUT_TOKENS = 8000
+
+// Esfuerzo de razonamiento: 'low' es lo que ambos proveedores recomiendan
+// para tareas que antes corrían sin razonamiento — más rápido y barato.
+const REASONING_EFFORT = 'low' as const
 
 export async function callOpenAI(systemPrompt: string, input: CreativeInput): Promise<AIProviderResult> {
-  const { parsed, inputTokens, outputTokens } = await callWithJsonRetry(systemPrompt, async (prompt) => {
+  const { parsed, inputTokens, outputTokens } = await callWithJsonRetry('openai', systemPrompt, async (prompt) => {
+    // Modelos de razonamiento: max_completion_tokens (max_tokens está
+    // deprecado) y sin temperature/top_p.
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o',
-      max_tokens: MAX_OUTPUT_TOKENS,
+      model: OPENAI_ANALYSIS_MODEL,
+      max_completion_tokens: MAX_OUTPUT_TOKENS,
+      reasoning_effort: REASONING_EFFORT,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: prompt },
         { role: 'user', content: creativeUserContent(input) },
       ],
     })
+    const message = completion.choices[0]?.message
+    if (message?.refusal) throw new ModelRefusalError('openai')
     return {
-      text: completion.choices[0]?.message?.content ?? '',
+      text: message?.content ?? '',
       inputTokens: completion.usage?.prompt_tokens ?? 0,
       outputTokens: completion.usage?.completion_tokens ?? 0,
     }
   })
   return {
+    model: OPENAI_ANALYSIS_MODEL,
     score: parsed.wow_score,
     breakdown: parsed.dimensiones,
     targetFit: parsed.target_fit,
@@ -200,52 +249,82 @@ export async function callOpenAI(systemPrompt: string, input: CreativeInput): Pr
   }
 }
 
-// DALL·E 3 estándar 1024×1024 tiene precio fijo por imagen — más simple de
-// trackear que el pricing por tokens de gpt-image-1. Solo Claude no genera
-// imágenes, así que esto siempre usa el cliente de OpenAI sin importar qué
-// proveedor hizo el análisis de texto.
-const DALLE3_COST_PER_IMAGE_USD = 0.04
+// GPT Image cobra por tokens: texto de entrada $5/1M, imagen de salida
+// $30/1M. Una imagen 1024×1024 en calidad 'medium' son ~1,449 tokens de
+// salida (~$0.0435), casi lo mismo que costaba DALL·E 3 ($0.04). Con 'low'
+// serían ~824 tokens (~$0.025). Solo OpenAI genera imágenes, así que esto
+// siempre usa el cliente de OpenAI sin importar qué proveedor hizo el
+// análisis de texto.
+const IMAGE_QUALITY = 'medium' as const
+const IMAGE_PRICING_PER_MILLION_TOKENS = { textInput: 5, imageInput: 8, output: 30 }
+// Si la respuesta no trae `usage`, se usa el costo típico de 1024×1024 medium.
+const IMAGE_FALLBACK_COST_USD = 0.0435
 
 export interface ImageGenResult {
   base64: string
   costUsd: number
 }
 
+interface ImageUsage {
+  input_tokens?: number
+  output_tokens?: number
+  input_tokens_details?: { image_tokens?: number; text_tokens?: number }
+}
+
+export function estimateImageCostUsd(usage: ImageUsage | undefined | null): number {
+  if (!usage) return IMAGE_FALLBACK_COST_USD
+  const imageIn = usage.input_tokens_details?.image_tokens ?? 0
+  const textIn = usage.input_tokens_details?.text_tokens ?? Math.max((usage.input_tokens ?? 0) - imageIn, 0)
+  const out = usage.output_tokens ?? 0
+  const p = IMAGE_PRICING_PER_MILLION_TOKENS
+  return (textIn * p.textInput + imageIn * p.imageInput + out * p.output) / 1_000_000
+}
+
 // Genera la imagen de la sugerencia alternativa a partir de su descripción
 // textual. Solo tiene sentido para piezas visuales — un guion ya reescribe
 // el texto alternativo completo, no hay nada que "ver".
+// Los modelos GPT Image siempre devuelven base64 (no aceptan response_format
+// ni style, que eran de DALL·E).
 export async function generateAlternativeImage(prompt: string): Promise<ImageGenResult> {
   const result = await openai.images.generate({
-    model: 'dall-e-3',
+    model: OPENAI_IMAGE_MODEL,
     prompt: prompt.slice(0, 4000),
     n: 1,
     size: '1024x1024',
-    quality: 'standard',
-    response_format: 'b64_json',
+    quality: IMAGE_QUALITY,
+    output_format: 'png',
   })
   const base64 = result.data?.[0]?.b64_json
   if (!base64) throw new Error('OpenAI no devolvió una imagen.')
-  return { base64, costUsd: DALLE3_COST_PER_IMAGE_USD }
+  return { base64, costUsd: estimateImageCostUsd(result.usage) }
 }
 
 export async function callClaude(systemPrompt: string, input: CreativeInput): Promise<AIProviderResult> {
-  const { parsed, inputTokens, outputTokens } = await callWithJsonRetry(systemPrompt, async (prompt) => {
+  const { parsed, inputTokens, outputTokens } = await callWithJsonRetry('claude', systemPrompt, async (prompt) => {
+    // Sonnet 5.6 siempre razona (thinking adaptativo): no acepta thinking
+    // desactivado, temperature/top_p/top_k ni prefill. El esfuerzo se
+    // controla con output_config.effort.
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-6',
+      model: CLAUDE_ANALYSIS_MODEL,
       max_tokens: MAX_OUTPUT_TOKENS,
+      output_config: { effort: REASONING_EFFORT },
       system: prompt,
       messages: [
         { role: 'user', content: creativeClaudeContent(input) },
       ],
     })
-    const textBlock = response.content.find((b): b is Anthropic.TextBlock => b.type === 'text')
+    if (response.stop_reason === 'refusal') throw new ModelRefusalError('claude')
+    // La respuesta puede empezar con bloques `thinking`: se toma el último
+    // bloque de texto, que es donde va el JSON final.
+    const textBlocks = response.content.filter((b): b is Anthropic.TextBlock => b.type === 'text')
     return {
-      text: textBlock?.text ?? '',
+      text: textBlocks.at(-1)?.text ?? '',
       inputTokens: response.usage?.input_tokens ?? 0,
       outputTokens: response.usage?.output_tokens ?? 0,
     }
   })
   return {
+    model: CLAUDE_ANALYSIS_MODEL,
     score: parsed.wow_score,
     breakdown: parsed.dimensiones,
     targetFit: parsed.target_fit,
