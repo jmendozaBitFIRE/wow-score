@@ -38,9 +38,11 @@ cp .env.local.example .env.local
 | Variable | Dónde obtenerla |
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API → anon public |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → service_role |
-| `OPENAI_API_KEY` | platform.openai.com/api-keys |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API Keys → **Publishable key** (`sb_publishable_...`; reemplaza a la antigua anon key, el nombre de la variable no cambió) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API Keys → **Secret key** (`sb_secret_...`) o la antigua service_role |
+| `OPENAI_API_KEY` | platform.openai.com/api-keys (análisis con `gpt-6.2-sol` e imagen alternativa con `gpt-image-2.6-flare`) |
+| `ANTHROPIC_API_KEY` | platform.claude.com → API keys (análisis con `claude-sonnet-5-6`; el SDK la lee solo, el código no la nombra) |
+| `CRON_SECRET` | Opcional en local. Protege `/api/cron/cleanup-invites`; cualquier texto largo |
 | `STRIPE_SECRET_KEY` | Stripe Dashboard → Developers → API keys → Secret |
 | `STRIPE_WEBHOOK_SECRET` | Ver sección Stripe Webhook más abajo |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Stripe Dashboard → Developers → API keys → Publishable |
@@ -172,3 +174,16 @@ npm start      # servidor de producción (requiere build previo)
 | `403` en `/api/upload` o `/api/analyze` | Company sin `subscription_status = 'active'` |
 | Webhook retorna 400 | `STRIPE_WEBHOOK_SECRET` incorrecto o body parseado antes de verificar firma |
 | Imágenes no cargan en historial | Bucket `ad-images` no existe o no es público |
+
+---
+
+## Ideas para V2
+
+- **Respaldo para la imagen alternativa.** Hoy el análisis tiene respaldo
+  entre OpenAI y Claude, pero la imagen de la sugerencia alternativa solo la
+  genera OpenAI (`gpt-image-2.6-flare`); si OpenAI falla, el análisis sigue
+  sin imagen. Anthropic no genera imágenes, así que un respaldo necesitaría
+  otro proveedor (por ejemplo Google Gemini/Imagen): `generateAlternativeImage`
+  en `lib/ai-providers.ts` intentaría el segundo proveedor si el primero
+  falla, con su propio cálculo de costo y su llave en las variables de entorno.
+  Sugerido por JC el 2026-12-22; pospuesto para V2.
