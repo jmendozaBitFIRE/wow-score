@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import type { EmailOtpType } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { safeNextPath } from '@/lib/safe-redirect'
+import { withConfirmedFlag } from '@/lib/auth-landing'
 
 // Enlaces de los correos de Supabase Auth (confirmar cuenta, recuperar
 // contraseña, invitación). Las plantillas apuntan aquí, en el dominio de Wow
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
     const supabase = await createClient()
     const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash })
     if (!error) {
-      return NextResponse.redirect(`${origin}${next}`)
+      return NextResponse.redirect(`${origin}${withConfirmedFlag(next, type)}`)
     }
     console.error('[auth/confirm] verifyOtp error:', error.message)
   }

@@ -20,7 +20,14 @@ const TOUR_STEPS = [
 
 export const metadata = { title: 'Dashboard — WowScore' }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>
+}) {
+  const { confirmado } = await searchParams
+  const justConfirmed = confirmado === '1'
+
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -38,10 +45,11 @@ export default async function DashboardPage() {
 
   const { data: company } = await admin
     .from('companies')
-    .select('subscription_plan, subscription_status')
+    .select('subscription_plan, subscription_status, trial_used')
     .eq('id', profile.company_id)
     .single()
 
+  const hasPlan = company?.subscription_status === 'active' || company?.subscription_status === 'trialing'
   const planNames = await getPlanNames(admin)
   const orFilter = await buildVisibilityOrFilter(admin, user.id)
 
@@ -87,6 +95,30 @@ export default async function DashboardPage() {
         <ProductTour tourId="dashboard-home" steps={TOUR_STEPS} />
       </div>
 
+      {justConfirmed && (
+        <div
+          role="status"
+          className="rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/40 dark:bg-emerald-950/20 dark:text-emerald-200 p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div>
+            <p className="font-semibold">¡Tu correo quedó confirmado! Ya estás dentro de Wow Score.</p>
+            <p className="text-sm opacity-90 mt-0.5">
+              {hasPlan
+                ? 'Ya puedes analizar tu próxima pieza.'
+                : company?.trial_used
+                  ? 'Para analizar tus piezas, activa tu plan.'
+                  : 'Para analizar tu primera pieza, empieza tu prueba de 5 días con 1 evaluación gratis. Hoy no se te cobra nada.'}
+            </p>
+          </div>
+          <Link
+            href={hasPlan ? '/dashboard/upload' : '/dashboard/pricing'}
+            className={cn(buttonVariants(), 'h-11 lg:h-9 rounded-full px-5 bg-flame hover:bg-flame-strong text-on-flame shrink-0')}
+          >
+            {hasPlan ? 'Nuevo análisis' : company?.trial_used ? 'Ver plan' : 'Empezar prueba gratis'}
+          </Link>
+        </div>
+      )}
+
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div
@@ -117,7 +149,9 @@ export default async function DashboardPage() {
                  ? `${planNames[company.subscription_plan] ?? company.subscription_plan} · Activo`
                  : company?.subscription_status === 'trialing'
                  ? 'Periodo de prueba'
-                 : 'Gratuito · Inactivo'}
+                 : company?.subscription_status === 'past_due'
+                 ? 'Pago pendiente'
+                 : 'Sin plan activo'}
              </p>
           </div>
           <div className="mt-4">

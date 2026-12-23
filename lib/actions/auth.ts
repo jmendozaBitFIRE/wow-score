@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAppUrl } from '@/lib/app-url'
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/password'
+import { CONFIRMED_PATH } from '@/lib/auth-landing'
 
 export type AuthState = { error?: string } | undefined
 
@@ -74,8 +75,9 @@ export async function registerAction(
   const { data, error: signUpError } = await supabase.auth.signUp({
     email,
     password,
-    // El enlace de confirmación siempre vuelve al dominio oficial de la app.
-    options: { emailRedirectTo: `${getAppUrl()}/auth/callback?next=/dashboard` },
+    // El enlace de confirmación siempre vuelve al dominio oficial de la app y
+    // deja a la persona en el dashboard con un mensaje de bienvenida.
+    options: { emailRedirectTo: `${getAppUrl()}/auth/callback?next=${encodeURIComponent(CONFIRMED_PATH)}` },
   })
   if (signUpError) return { error: translateAuthError(signUpError.message) }
   if (!data.user) return { error: 'No se pudo crear el usuario.' }

@@ -13,6 +13,14 @@ export default async function LoginPage({
   const { data: { user } } = await supabase.auth.getUser()
   if (user) redirect('/dashboard')
 
-  const { registered } = await searchParams
-  return <LoginForm registered={registered === 'true'} />
+  const { registered, confirmado, error } = await searchParams
+  const notice =
+    registered === 'true'
+      ? 'registered'
+      : confirmado === '1'
+        ? 'confirmed'
+        : error === 'InvalidToken' || error === 'LinkExpired'
+          ? 'link-expired'
+          : null
+  return <LoginForm notice={notice} />
 }

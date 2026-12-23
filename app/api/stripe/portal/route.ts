@@ -48,10 +48,19 @@ export async function POST() {
   const rawBaseUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000'
   const baseUrl = rawBaseUrl.replace(/\/$/, '')
 
-  const portalSession = await stripe.billingPortal.sessions.create({
-    customer: company.stripe_customer_id,
-    return_url: `${baseUrl}/dashboard/pricing`,
-  })
-
-  return NextResponse.json({ url: portalSession.url })
+  try {
+    const portalSession = await stripe.billingPortal.sessions.create({
+      customer: company.stripe_customer_id,
+      return_url: `${baseUrl}/dashboard/subscription`,
+    })
+    return NextResponse.json({ url: portalSession.url })
+  } catch (err) {
+    // Cliente de otro modo de Stripe, o el portal no está activado en el
+    // panel de Stripe (Settings → Billing → Customer portal).
+    console.error('[portal] error de Stripe:', err)
+    return NextResponse.json(
+      { error: 'No se pudo abrir la página para cambiar tu tarjeta. Intenta más tarde.' },
+      { status: 502 }
+    )
+  }
 }

@@ -304,6 +304,7 @@ GRANT  EXECUTE ON FUNCTION check_rate_limit(text, int, int) TO service_role;
 -- ALTER TABLE companies ADD COLUMN trial_end timestamptz;
 -- Plan único (2026-11-17): ver supabase/migrations/20261117_plan_unico.sql
 -- Seguridad (2026-12-22): ver supabase/migrations/20261222_seguridad.sql
+-- Webhook de Stripe sin duplicados (2026-12-23): ver supabase/migrations/20261223_stripe_webhook_eventos.sql
 -- ALTER TABLE evaluations ADD COLUMN provider text NOT NULL DEFAULT 'openai' CHECK (provider IN ('openai','claude'));
 -- CREATE TABLE evaluation_ratings (
 --   id             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),

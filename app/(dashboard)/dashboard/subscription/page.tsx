@@ -7,7 +7,9 @@ import { CreditCard, CalendarBlank, CheckCircle, Warning, ArrowLeft, Receipt, Ar
 import { buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { CancelButton } from './CancelButton'
+import { ManageCardButton } from './ManageCardButton'
 import { getPlanNames } from '@/lib/plans'
+import { isLiveSubscription, isMissingResourceError } from '@/lib/billing'
 import { ProductTour } from '@/components/tour/ProductTour'
 
 export const metadata = { title: 'Gestión de Suscripción — WowScore' }
@@ -105,13 +107,14 @@ export default async function SubscriptionPage() {
     try {
       const subscriptions = await stripe.subscriptions.list({
         customer: company.stripe_customer_id,
-        limit: 1,
+        limit: 20,
         status: 'all',
         expand: ['data.default_payment_method']
       })
       
       if (subscriptions.data.length > 0) {
-        stripeSubscription = subscriptions.data[0]
+        // La viva (activa, en prueba, con pago pendiente) antes que una vieja cancelada.
+        stripeSubscription = subscriptions.data.find(isLiveSubscription) ?? subscriptions.data[0]
         paymentMethod = stripeSubscription.default_payment_method
         
         if (!paymentMethod) {
@@ -130,8 +133,12 @@ export default async function SubscriptionPage() {
       })
       invoices = stripeInvoices.data
     } catch (err) {
-      console.error('Error fetching Stripe data:', err)
-      errorMsg = 'No se pudo sincronizar la información detallada desde Stripe en este momento.'
+      // Un cliente de otro modo de Stripe (pruebas vs. producción) no es un
+      // error para la persona: simplemente no tiene suscripción en este modo.
+      if (!isMissingResourceError(err)) {
+        console.error('Error fetching Stripe data:', err)
+        errorMsg = 'No se pudo sincronizar la información detallada desde Stripe en este momento.'
+      }
     }
   }
 
@@ -144,6 +151,21 @@ export default async function SubscriptionPage() {
                     stripeSubscription?.trial_end ?? 
                     stripeSubscription?.trialEnd ??
                     stripeSubscription?.period_end
+
+  // Precio de la suscripción (subscription.plan ya no viene en las versiones
+  // nuevas de la API; el precio vive en items.data[0].price).
+  const subPrice = stripeSubscription?.items?.data?.[0]?.price ?? stripeSubscription?.plan
+  const priceCurrency = String(subPrice?.currency ?? stripeSubscription?.currency ?? 'usd').toUpperCase()
+  const unitAmount = subPrice?.unit_amount ?? subPrice?.amount ?? 0
+  const priceAmount = new Intl.NumberFormat('es-MX', {
+    style: 'currency',
+    currency: priceCurrency,
+    currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: unitAmount % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(unitAmount / 100)
+  const priceInterval = subPrice?.recurring?.interval ?? subPrice?.interval ?? 'month'
+  const priceLabel = `${priceAmount} ${priceCurrency} ${priceInterval === 'year' ? 'al año' : 'al mes'}`
 
   let trialDaysLeft = 0
   if (company.subscription_status === 'trialing') {
@@ -175,10 +197,18 @@ export default async function SubscriptionPage() {
             {company.subscription_status === 'trialing' && (
               <div className="p-4 rounded-xl border border-primary/20 bg-primary/5 text-flame-text text-sm flex gap-3 items-start shadow-sm">
                 <Warning size={20} className="shrink-0 mt-0.5" />
-                <p>
-                  Te quedan <strong>{trialDaysLeft} {trialDaysLeft === 1 ? 'día' : 'días'}</strong> de tu periodo de prueba.
-                  Si no utilizas tu crédito en este tiempo, se eliminará y se cobrará a tu tarjeta automáticamente.
-                </p>
+                {cancelAtPeriodEnd ? (
+                  <p>
+                    Cancelaste tu prueba: <strong>no se hará ningún cobro</strong>. Puedes usarla hasta el {formatStripeDate(periodEnd)}.
+                  </p>
+                ) : (
+                  <p>
+                    Te quedan <strong>{trialDaysLeft} {trialDaysLeft === 1 ? 'día' : 'días'}</strong> de prueba.
+                    El {formatStripeDate(periodEnd)} se cobrarán <strong>{priceLabel}</strong> a tu tarjeta de forma automática
+                    y cada mes después, hasta que canceles. Si cancelas antes, no pagas nada.
+                    La evaluación gratis de la prueba no se acumula: si no la usas, se pierde al terminar la prueba.
+                  </p>
+                )}
               </div>
             )}
 
@@ -193,7 +223,9 @@ export default async function SubscriptionPage() {
                 {hasActiveSub && !cancelAtPeriodEnd ? (
                   <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 border border-emerald-500/20">
                     <CheckCircle size={12} />
-                    Activa (Renovación automática)
+                    {company.subscription_status === 'trialing'
+                      ? 'En prueba (cobro automático al terminar)'
+                      : 'Activa (renovación automática)'}
                   </span>
                 ) : hasActiveSub && cancelAtPeriodEnd ? (
                   <span className="bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 border border-amber-500/20">
@@ -234,19 +266,17 @@ export default async function SubscriptionPage() {
                   <CalendarBlank size={16} className="text-zinc-400" />
                   <span>
                     {cancelAtPeriodEnd
-                      ? `Tu plan expira el ${formatStripeDate(periodEnd)}`
-                      : `Siguiente cobro el ${formatStripeDate(periodEnd)}`
+                      ? `Tu plan termina el ${formatStripeDate(periodEnd)}. No habrá más cobros.`
+                      : company.subscription_status === 'trialing'
+                        ? `Primer cobro automático el ${formatStripeDate(periodEnd)}`
+                        : `Siguiente cobro automático el ${formatStripeDate(periodEnd)}`
                     }
                   </span>
                 </div>
                 <div className="text-2xl font-bold text-zinc-900 dark:text-white">
-                  {new Intl.NumberFormat('es-MX', {
-                    style: 'currency',
-                    currency: stripeSubscription.currency || 'usd',
-                    maximumFractionDigits: 0
-                  }).format((stripeSubscription.plan?.amount || 0) / 100)}
+                  {priceAmount}
                   <span className="text-sm font-normal text-zinc-500 dark:text-zinc-400">
-                    {stripeSubscription.plan?.interval === 'month' ? ' / mes' : ' / año'}
+                    {' '}{priceCurrency} {priceInterval === 'year' ? '/ año' : '/ mes'}
                   </span>
                 </div>
               </div>
@@ -269,7 +299,10 @@ export default async function SubscriptionPage() {
 
           {hasActiveSub && profile.role === 'owner' && !cancelAtPeriodEnd && (
             <div className="pt-4 border-t dark:border-zinc-800">
-              <CancelButton />
+              <CancelButton
+                isTrial={company.subscription_status === 'trialing'}
+                endDate={formatStripeDate(periodEnd)}
+              />
             </div>
           )}
         </div>
@@ -300,9 +333,7 @@ export default async function SubscriptionPage() {
               </p>
             )}
           </div>
-          <div className="text-xs text-muted-foreground">
-            Para cambiar de tarjeta o actualizar tus datos, puedes adquirir una nueva suscripción en la sección de planes.
-          </div>
+          {hasActiveSub && <ManageCardButton />}
         </div>
       </div>
 

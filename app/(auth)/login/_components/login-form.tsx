@@ -24,23 +24,49 @@ function SubmitButton() {
   )
 }
 
-export function LoginForm({ registered }: { registered: boolean }) {
+export type LoginNotice = 'registered' | 'confirmed' | 'link-expired' | null
+
+const NOTICES: Record<Exclude<LoginNotice, null>, { text: string; ok: boolean }> = {
+  registered: {
+    ok: true,
+    text: 'Cuenta creada. Te enviamos un correo: da clic en "Confirmar mi cuenta" para entrar. Si no lo ves, revisa spam.',
+  },
+  confirmed: {
+    ok: true,
+    text: 'Tu correo quedó confirmado. Inicia sesión para entrar a Wow Score.',
+  },
+  'link-expired': {
+    ok: false,
+    text: 'Ese enlace ya se usó o expiró. Si ya confirmaste tu correo, inicia sesión. Si no, regístrate de nuevo o pide otro enlace.',
+  },
+}
+
+export function LoginForm({ notice }: { notice: LoginNotice }) {
   const [state, action] = useActionState(loginAction, undefined)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
   return (
     <FormCard title="Iniciar sesión" subtitle="Accede a tu cuenta de WowScore">
-      {registered && (
+      {notice && (
         <p
+          role="status"
           className="mb-4 rounded-lg p-3 text-sm"
-          style={{
-            background: 'rgba(22,163,74,0.08)',
-            color: 'var(--color-success)',
-            border: '1px solid rgba(22,163,74,0.2)',
-          }}
+          style={
+            NOTICES[notice].ok
+              ? {
+                  background: 'rgba(22,163,74,0.08)',
+                  color: 'var(--color-success)',
+                  border: '1px solid rgba(22,163,74,0.2)',
+                }
+              : {
+                  background: 'rgba(220,38,38,0.06)',
+                  color: 'var(--color-error)',
+                  border: '1px solid rgba(220,38,38,0.2)',
+                }
+          }
         >
-          Cuenta creada. Revisa tu email para confirmar y luego inicia sesión.
+          {NOTICES[notice].text}
         </p>
       )}
 
