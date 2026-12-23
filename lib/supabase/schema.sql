@@ -291,6 +291,26 @@ GRANT  EXECUTE ON FUNCTION consume_credit(uuid)             TO service_role;
 GRANT  EXECUTE ON FUNCTION refund_credit(uuid, text)        TO service_role;
 GRANT  EXECUTE ON FUNCTION check_rate_limit(text, int, int) TO service_role;
 
+-- Conversiones para Google Analytics
+-- (igual que supabase/migrations/20261223_conversiones_analytics.sql)
+CREATE TABLE analytics_conversions (
+  stripe_id   text          PRIMARY KEY,
+  company_id  uuid          NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  event       text          NOT NULL CHECK (event IN ('trial_start','purchase')),
+  plan_key    text,
+  plan_name   text,
+  value       numeric(10,2),
+  currency    text,
+  is_renewal  boolean       NOT NULL DEFAULT false,
+  livemode    boolean       NOT NULL,
+  created_at  timestamptz   NOT NULL DEFAULT now(),
+  sent_at     timestamptz
+);
+CREATE INDEX analytics_conversions_company_idx ON analytics_conversions(company_id);
+ALTER TABLE analytics_conversions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON analytics_conversions FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_conversions TO service_role;
+
 -- ============================================================
 -- MIGRACIÓN PARA BD EXISTENTE
 -- Copia y pega esto en el SQL Editor si ya creaste las tablas antes:
@@ -305,6 +325,7 @@ GRANT  EXECUTE ON FUNCTION check_rate_limit(text, int, int) TO service_role;
 -- Plan único (2026-11-17): ver supabase/migrations/20261117_plan_unico.sql
 -- Seguridad (2026-12-22): ver supabase/migrations/20261222_seguridad.sql
 -- Webhook de Stripe sin duplicados (2026-12-23): ver supabase/migrations/20261223_stripe_webhook_eventos.sql
+-- Conversiones para Analytics (2026-12-23): ver supabase/migrations/20261223_conversiones_analytics.sql
 -- ALTER TABLE evaluations ADD COLUMN provider text NOT NULL DEFAULT 'openai' CHECK (provider IN ('openai','claude'));
 -- CREATE TABLE evaluation_ratings (
 --   id             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -3,6 +3,8 @@ import { Syne, DM_Sans } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast";
 import { SITE_URL } from "@/lib/site";
+import { getGtmId } from "@/lib/gtm";
+import { Analytics } from "@/components/analytics/Analytics";
 
 const syne = Syne({
   variable: "--font-display",
@@ -41,7 +43,10 @@ export default function RootLayout({
       lang="es"
       className={`${syne.variable} ${dmSans.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col"><ToastProvider>{children}</ToastProvider></body>
+      <body className="min-h-full flex flex-col">
+        <ToastProvider>{children}</ToastProvider>
+        <Analytics gtmId={getGtmId()} />
+      </body>
     </html>
   );
 }

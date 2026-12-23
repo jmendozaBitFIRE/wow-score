@@ -10,6 +10,7 @@ import { DownloadPdfButton } from '@/components/dashboard/DownloadPdfButton'
 import { CreativePreview } from '@/components/dashboard/CreativePreview'
 import { EvaluationResultCard } from '@/components/dashboard/EvaluationResultCard'
 import { ProductTour } from '@/components/tour/ProductTour'
+import { expectConversion, track } from '@/lib/analytics'
 import type { Medio, Objetivo, Genero, Edad, NSE } from '@/lib/wow-formulas'
 
 const TOUR_STEPS = [
@@ -198,6 +199,7 @@ export function UploadClient({
         setIsAuthorizing(false)
         return
       }
+      expectConversion()
       window.location.reload()
     } catch (err) {
       setState({ status: 'error', message: 'Error de red al autorizar.' })
@@ -276,6 +278,8 @@ export function UploadClient({
         setState({ status: 'error', message: data.error ?? 'Error al analizar.' })
         return
       }
+      track('evaluation_completed', { medio, objetivo })
+      if (data.first_evaluation) track('first_evaluation', { medio, objetivo })
       if (data.id) {
         router.push(`/results/${data.id}`)
       } else {

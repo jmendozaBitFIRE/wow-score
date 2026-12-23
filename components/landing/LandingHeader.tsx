@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import Image from 'next/image'
+import { track } from '@/lib/analytics'
 import { useEffect, useState } from 'react'
 import { List, X } from '@phosphor-icons/react'
 import { motion, AnimatePresence, useScroll, useSpring } from 'framer-motion'
@@ -86,6 +87,7 @@ export function LandingHeader() {
             </Link>
             <Link
               href="/register"
+              onClick={() => track('sign_up_click', { button_location: 'header' })}
               className={`bg-flame text-on-flame font-bold tracking-[0.01em] hover:bg-flame-strong rounded-xl transition-all duration-300 shadow-[0_4px_14px_rgba(246,101,2,0.15)] hover:shadow-[0_6px_20px_rgba(246,101,2,0.1)] hover:-translate-y-0.5 ${scrolled ? 'text-sm px-6 py-2.5' : 'text-base px-8 py-3.5'}`}
             >
               Crear cuenta  →
@@ -139,7 +141,10 @@ export function LandingHeader() {
 
                 <Link
                   href="/register"
-                  onClick={() => setIsOpen(false)}
+                  onClick={() => {
+                    track('sign_up_click', { button_location: 'header_mobile' })
+                    setIsOpen(false)
+                  }}
                   className="w-full bg-flame text-on-flame hover:bg-flame-strong text-center font-bold tracking-[0.01em] py-3 rounded-xl transition-all duration-200 shadow-[0_4px_14px_rgba(246,101,2,0.15)]"
                 >
                   Crear cuenta →

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Envelope, Phone, PaperPlaneRight } from '@phosphor-icons/react'
 import { useToast } from '@/components/ui/toast'
+import { track } from '@/lib/analytics'
 import { CONTACT_LIMITS, validateContact, type ContactErrors, type ContactField } from '@/lib/contact-form'
 import {
   CONTACT_EMAIL,
@@ -199,6 +200,7 @@ export function ContactoSection() {
       })
       const body: { ok?: boolean; error?: string; errors?: ContactErrors } = await res.json().catch(() => ({}))
       if (res.ok && body.ok) {
+        track('generate_lead', { form_name: 'contacto' })
         form.reset()
         setAgreed(false)
         toast.success('Recibimos tu mensaje. Te responderemos por correo.')

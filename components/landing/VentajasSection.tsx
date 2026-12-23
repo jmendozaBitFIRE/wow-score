@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { track } from '@/lib/analytics'
 import { useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Lightning, Flask, Eye, ShareNetwork, ClockCounterClockwise, ShieldCheck, type Icon } from '@phosphor-icons/react'
@@ -301,6 +302,7 @@ export function VentajasSection() {
         >
          <Link
         href="/register"
+        onClick={() => track('sign_up_click', { button_location: 'ventajas' })}
         className="bg-flame text-on-flame font-bold tracking-[0.01em] px-8 py-4 rounded-xl text-[19px] hover:bg-flame-strong transition duration-200 shadow-[0_4px_14px_rgba(246,101,2,0.15)] hover:shadow-[0_12px_32_rgba(246,101,2,0.3)] hover:-translate-y-0.5 inline-flex items-center"
       >
        Empieza sin costo →

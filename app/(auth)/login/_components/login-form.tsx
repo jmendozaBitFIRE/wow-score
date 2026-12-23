@@ -6,6 +6,7 @@ import { useFormStatus } from 'react-dom'
 import Link from 'next/link'
 import { Envelope } from '@phosphor-icons/react'
 import { loginAction } from '@/lib/actions/auth'
+import { track } from '@/lib/analytics'
 import { FormCard } from '@/components/ui/FormCard'
 import { InputField } from '@/components/ui/InputField'
 import { PasswordField } from '@/components/ui/PasswordField'
@@ -118,6 +119,7 @@ export function LoginForm({ notice }: { notice: LoginNotice }) {
         ¿No tienes cuenta?{' '}
         <Link
           href="/register"
+          onClick={() => track('sign_up_click', { button_location: 'login' })}
           className="font-medium hover:underline"
           style={{ color: 'var(--color-flame-text)' }}
         >

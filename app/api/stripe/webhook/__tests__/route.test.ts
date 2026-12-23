@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   updates: [] as Array<{ data: Record<string, unknown>; customer: string }>,
   subscription: { id: 'sub_1', status: 'active', metadata: { plan: 'wow_score_monthly' }, items: { data: [] } } as Record<string, unknown>,
   retrieveError: null as Error | null,
+  conversions: [] as Array<Record<string, unknown>>,
+  conversionError: null as { message: string } | null,
   liveSubs: [] as Array<{ id: string; status: string }>,
 }))
 
@@ -70,6 +72,19 @@ vi.mock('@/lib/supabase/admin', () => ({
           }),
         }
       }
+      if (table === 'analytics_conversions') {
+        const chain = {
+          eq: () => chain,
+          limit: async () => ({ data: state.conversions.filter((c) => c.event === 'purchase'), error: null }),
+        }
+        return {
+          select: () => chain,
+          upsert: async (row: Record<string, unknown>) => {
+            if (!state.conversionError) state.conversions.push(row)
+            return { error: state.conversionError }
+          },
+        }
+      }
       // plan_prices (findPlan)
       const found = { maybeSingle: () => Promise.resolve({ data: PLAN, error: null }) }
       return { select: () => ({ eq: () => ({ ...found, limit: () => found }) }) }
@@ -89,11 +104,15 @@ function post() {
   )
 }
 
-const invoicePaid = (id = 'evt_paid_1') => ({
+const invoicePaid = (id = 'evt_paid_1', amount = 800) => ({
   id,
+  livemode: true,
   type: 'invoice.paid',
   data: {
     object: {
+      id: `in_${id}`,
+      amount_paid: amount,
+      currency: 'usd',
       customer: 'cus_1',
       parent: { subscription_details: { subscription: 'sub_1' } },
     },
@@ -110,6 +129,8 @@ beforeEach(() => {
   state.updates = []
   state.subscription = { id: 'sub_1', status: 'active', metadata: { plan: 'wow_score_monthly' }, items: { data: [] } }
   state.retrieveError = null
+  state.conversions = []
+  state.conversionError = null
   state.liveSubs = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -200,6 +221,43 @@ describe('POST /api/stripe/webhook', () => {
       trial_used: true,
       subscription_plan: 'wow_score_monthly',
     })
+  })
+
+  it('un cobro real registra purchase; el siguiente queda como renovación', async () => {
+    state.event = invoicePaid()
+    await post()
+    state.event = invoicePaid('evt_paid_2')
+    await post()
+    expect(state.conversions).toMatchObject([
+      { stripe_id: 'in_evt_paid_1', company_id: 'co-1', event: 'purchase', value: 8, currency: 'USD', is_renewal: false, livemode: true },
+      { stripe_id: 'in_evt_paid_2', event: 'purchase', is_renewal: true },
+    ])
+  })
+
+  it('ni la factura de $0 de la prueba ni una de $0 ya activa cuentan como purchase', async () => {
+    state.event = invoicePaid('evt_cero', 0)
+    await post()
+    state.subscription = { ...state.subscription, status: 'trialing' }
+    await post()
+    expect(state.conversions).toHaveLength(0)
+  })
+
+  it('el inicio de la prueba registra trial_start y no purchase', async () => {
+    state.event = {
+      id: 'evt_trial', type: 'customer.subscription.created', livemode: false,
+      data: { object: { id: 'sub_9', customer: 'cus_1', status: 'trialing', trial_end: 1_800_000_000, metadata: {}, items: { data: [] } } },
+    }
+    await post()
+    expect(state.conversions).toMatchObject([{ stripe_id: 'sub_9', event: 'trial_start', livemode: false }])
+  })
+
+  it('si falla el registro de la conversión, los créditos se asignan y Stripe no reintenta', async () => {
+    state.event = invoicePaid()
+    state.conversionError = { message: 'relation "analytics_conversions" does not exist' }
+    const res = await post()
+    expect(res.status).toBe(200)
+    expect(state.updates[0].data).toMatchObject({ monthly_credits: 100 })
+    expect(state.released).toEqual([])
   })
 
   it('subscription.deleted apaga la cuenta', async () => {

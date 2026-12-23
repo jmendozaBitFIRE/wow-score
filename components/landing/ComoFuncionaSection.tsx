@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { track } from '@/lib/analytics'
 import { Fragment, useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { UploadSimple, SlidersHorizontal, Target, ChartBar } from '@phosphor-icons/react'
@@ -375,6 +376,7 @@ function SectionCTA({ isInView }: { isInView: boolean }) {
     >
       <Link
         href="/register"
+        onClick={() => track('sign_up_click', { button_location: 'como_funciona' })}
         className="bg-flame text-on-flame font-bold tracking-[0.01em] px-8 py-4 rounded-xl text-[19px] hover:bg-flame-strong transition duration-200 shadow-[0_4px_14px_rgba(246,101,2,0.15)] hover:shadow-[0_12px_32px_rgba(246,101,2,0.3)] hover:-translate-y-0.5 inline-flex items-center"
       >
         Analiza tu primera pieza →

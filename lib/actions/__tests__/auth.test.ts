@@ -23,11 +23,13 @@ const state = vi.hoisted(() => ({
   signUpArgs: null as Record<string, unknown> | null,
   resetArgs: null as { email: string; options: { redirectTo: string } } | null,
   requestOrigin: 'https://evil.example',
+  cookies: {} as Record<string, string>,
 }))
 
 // Una petición con cabecera Origin falsa: los enlaces de correo no deben usarla.
 vi.mock('next/headers', () => ({
   headers: () => Promise.resolve(new Headers({ origin: state.requestOrigin, host: 'evil.example' })),
+  cookies: () => Promise.resolve({ set: (name: string, value: string) => { state.cookies[name] = value } }),
 }))
 
 // registerAction() hace redirect() al final del camino feliz — fuera de un
@@ -195,6 +197,16 @@ describe('registerAction', () => {
       options: { emailRedirectTo: 'https://score.wowagency.com.mx/auth/callback?next=%2Fdashboard%3Fconfirmado%3D1' },
     })
     vi.unstubAllEnvs()
+  })
+})
+
+describe('evento de Analytics del registro', () => {
+  it('deja la cookie sign_up solo cuando la cuenta se creó', async () => {
+    state.cookies = {}
+    await registerAction(undefined, formData({ ...VALID_FIELDS, password: '123' }))
+    expect(state.cookies).toEqual({})
+    await expect(registerAction(undefined, formData(VALID_FIELDS))).rejects.toThrow('NEXT_REDIRECT')
+    expect(state.cookies).toEqual({ wow_evento: 'sign_up' })
   })
 })
 

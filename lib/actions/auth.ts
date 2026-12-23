@@ -1,13 +1,20 @@
 'use server'
 
+import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAppUrl } from '@/lib/app-url'
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/password'
 import { CONFIRMED_PATH } from '@/lib/auth-landing'
+import { FLASH_COOKIE, FLASH_COOKIE_OPTIONS, type FlashEvent } from '@/lib/analytics-flash'
 
 export type AuthState = { error?: string } | undefined
+
+// El navegador la lee una vez en la página siguiente y manda el evento.
+async function flashAnalyticsEvent(event: FlashEvent) {
+  ;(await cookies()).set(FLASH_COOKIE, event, FLASH_COOKIE_OPTIONS)
+}
 
 function slugify(text: string): string {
   return text
@@ -121,6 +128,7 @@ export async function registerAction(
     return { error: 'No se pudo completar el registro. Intenta de nuevo.' }
   }
 
+  await flashAnalyticsEvent('sign_up')
   redirect('/login?registered=true')
 }
 
@@ -140,6 +148,7 @@ export async function loginAction(
   const { error } = await supabase.auth.signInWithPassword({ email, password })
   if (error) return { error: translateAuthError(error.message) }
 
+  await flashAnalyticsEvent('login')
   redirect('/dashboard')
 }
 

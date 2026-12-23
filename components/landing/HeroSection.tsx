@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { track } from '@/lib/analytics'
 import { useEffect, useState, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { usePrefersReducedMotion } from './ui/usePrefersReducedMotion'
@@ -370,6 +371,7 @@ function HeroActions() {
     <motion.div variants={itemVariants} className="flex flex-wrap items-center gap-4">
       <Link
         href="/register"
+        onClick={() => track('sign_up_click', { button_location: 'hero' })}
         className="bg-flame text-on-flame font-bold tracking-[0.01em] px-8 py-4 rounded-xl text-[19px] hover:bg-flame-strong transition duration-200 shadow-[0_4px_14px_rgba(246,101,2,0.15)] hover:shadow-[0_12px_32px_rgba(246,101,2,0.3)] hover:-translate-y-0.5 inline-flex items-center"
       >
         Evalúa ahora gratis →

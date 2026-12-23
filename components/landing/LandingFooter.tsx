@@ -5,6 +5,7 @@ import Image from 'next/image'
 import { useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Envelope, Phone, ArrowUpRight } from '@phosphor-icons/react'
+import { openCookieSettings, track } from '@/lib/analytics'
 import { CONTACT_EMAIL, CONTACT_PHONE, CONTACT_PHONE_LABEL, INSTAGRAM_URL, LINKEDIN_URL } from '@/lib/site'
 
 // ── ICONS ────────────────────────────────────────────────────────────────────
@@ -157,6 +158,7 @@ function FooterColumn({
             <li key={href}>
               <LinkComponent
                 href={href}
+                onClick={href === '/register' ? () => track('sign_up_click', { button_location: 'footer' }) : undefined}
                 {...(isExternal && { target: '_blank', rel: 'noopener noreferrer' })}
                 className="group inline-flex min-h-11 items-center gap-1 lg:min-h-0 text-[14px] text-paper hover:text-flame transition-colors duration-200 font-medium"
               >
@@ -274,6 +276,13 @@ export function LandingFooter() {
                 {label}
               </Link>
             ))}
+            <button
+              type="button"
+              onClick={openCookieSettings}
+              className="inline-flex min-h-11 items-center text-[12px] text-paper hover:text-flame transition-colors duration-200 font-medium sm:min-h-0"
+            >
+              Configurar cookies
+            </button>
           </div>
         </div>
       </div>

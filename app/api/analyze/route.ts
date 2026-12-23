@@ -464,9 +464,21 @@ export async function POST(request: Request) {
     console.error('[analyze] db insert error:', dbError.message)
   }
 
+  // Para medir la primera evaluación de cada persona. Si la cuenta falla, no
+  // se reporta como primera.
+  let firstEvaluation = false
+  if (evaluation) {
+    const { count } = await createAdminClient()
+      .from('evaluations')
+      .select('id', { count: 'exact', head: true })
+      .eq('profile_id', user.id)
+    firstEvaluation = count === 1
+  }
+
   // ── 9. Responder (sin system prompt ni ponderaciones) ─────
   return NextResponse.json({
     id: evaluation?.id ?? null,
+    first_evaluation: firstEvaluation,
     medio,
     objetivo,
     genero,
