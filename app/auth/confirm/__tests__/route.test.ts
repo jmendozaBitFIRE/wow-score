@@ -32,14 +32,19 @@ describe('GET /auth/confirm', () => {
     expect(res.headers.get('location')).toBe('https://score.wowagency.com.mx/reset-password')
   })
 
-  it('sin next va al dashboard', async () => {
+  it('al confirmar el registro llega al dashboard con el mensaje de bienvenida', async () => {
     const res = await get('token_hash=abc&type=email')
-    expect(res.headers.get('location')).toBe('https://score.wowagency.com.mx/dashboard')
+    expect(res.headers.get('location')).toBe('https://score.wowagency.com.mx/dashboard?confirmado=1')
+  })
+
+  it('con la plantilla de correo (next=/dashboard) también muestra el mensaje', async () => {
+    const res = await get('token_hash=abc&type=email&next=/dashboard')
+    expect(res.headers.get('location')).toBe('https://score.wowagency.com.mx/dashboard?confirmado=1')
   })
 
   it('no permite redirigir a otro dominio', async () => {
     const res = await get('token_hash=abc&type=email&next=//evil.com')
-    expect(res.headers.get('location')).toBe('https://score.wowagency.com.mx/dashboard')
+    expect(res.headers.get('location')).toBe('https://score.wowagency.com.mx/dashboard?confirmado=1')
   })
 
   it('token inválido manda a login con error', async () => {

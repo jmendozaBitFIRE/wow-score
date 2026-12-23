@@ -1,7 +1,15 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { landingAuthRedirect } from '@/lib/auth-landing'
 
 export async function proxy(request: NextRequest) {
+  // Enlaces de correo que Supabase mandó a la landing (Site URL): llevarlos a
+  // la ruta que sí los procesa, para que la persona entre a la app.
+  const authRedirect = landingAuthRedirect(request.nextUrl.pathname, request.nextUrl.searchParams)
+  if (authRedirect) {
+    return NextResponse.redirect(new URL(authRedirect, request.url))
+  }
+
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(

@@ -192,7 +192,7 @@ describe('registerAction', () => {
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://score.wowagency.com.mx/')
     await expect(registerAction(undefined, formData(VALID_FIELDS))).rejects.toThrow('NEXT_REDIRECT')
     expect(state.signUpArgs).toMatchObject({
-      options: { emailRedirectTo: 'https://score.wowagency.com.mx/auth/callback?next=/dashboard' },
+      options: { emailRedirectTo: 'https://score.wowagency.com.mx/auth/callback?next=%2Fdashboard%3Fconfirmado%3D1' },
     })
     vi.unstubAllEnvs()
   })

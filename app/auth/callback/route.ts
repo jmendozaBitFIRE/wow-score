@@ -37,6 +37,13 @@ export async function GET(request: Request) {
     }
   }
 
+  // El enlace de registro ya confirmó el correo en Supabase antes de llegar
+  // aquí; si el cambio de código falla (p. ej. se abrió en otro navegador),
+  // basta con iniciar sesión. Se le dice así en vez de mostrar un error.
+  if (code && next.includes('confirmado=1')) {
+    return NextResponse.redirect(`${origin}/login?confirmado=1`)
+  }
+
   // Si hay error o no hay código, redirigimos a login
   return NextResponse.redirect(`${origin}/login?error=InvalidToken`)
 }

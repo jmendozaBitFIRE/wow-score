@@ -6,6 +6,7 @@ import { motion, useInView } from 'framer-motion'
 import { Check } from '@phosphor-icons/react'
 import { planFeatures } from '@/lib/plans'
 import { usePlans, formatPlanPrice, planPeriod, type PublicPlan } from '@/components/pricing/usePlans'
+import { landingTrialNote } from '@/lib/billing-copy'
 
 // ── ANIMATION VARIANTS ────────────────────────────────────────────────────────
 const headerContainerVariants = {
@@ -174,6 +175,10 @@ function PlanCard({ plan }: { plan: PublicPlan }) {
 export function PreciosSection() {
   const { plans } = usePlans()
   const trialCredits = plans[0]?.trial_credits ?? 1
+  const firstPlan = plans[0]
+  const priceText = firstPlan
+    ? `${formatPlanPrice(firstPlan)} USD ${firstPlan.billing_interval === 'year' ? 'al año' : 'al mes'}`
+    : 'el precio del plan'
 
   const sectionRef = useRef<HTMLElement>(null)
   const isInView = useInView(sectionRef, { once: true, margin: '-80px' })
@@ -213,7 +218,7 @@ export function PreciosSection() {
           transition={{ delay: 0.6 }}
           className="text-center text-sm font-medium text-paper text-balance"
         >
-          Pruébalo 5 días con {trialCredits} {trialCredits === 1 ? 'evaluación gratis' : 'evaluaciones gratis'} · Pago seguro con Stripe
+          {landingTrialNote(priceText, trialCredits)} · Pago seguro con Stripe
         </motion.p>
       </div>
     </section>

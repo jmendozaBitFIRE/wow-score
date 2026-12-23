@@ -8,6 +8,7 @@ import { useToast } from '@/components/ui/toast'
 import { planFeatures } from '@/lib/plans'
 import { usePlans, formatPlanPrice, planPeriod } from '@/components/pricing/usePlans'
 import { ProductTour } from '@/components/tour/ProductTour'
+import { pricingNote } from '@/lib/billing-copy'
 
 const TOUR_STEPS = [
   { selector: '[data-tour="pricing-title"]', title: 'Planes y precios', description: 'Compara los planes disponibles y suscríbete al que mejor se ajuste a tu volumen de análisis.' },
@@ -25,6 +26,9 @@ export default function PricingPage() {
   const [activePlan, setActivePlan] = useState<string | null>(null)
   const [activeStatus, setActiveStatus] = useState<string | null>(null)
   const [isSubscribedQuery, setIsSubscribedQuery] = useState(false)
+  const [trialUsed, setTrialUsed] = useState(false)
+  // Con una suscripción viva no se ofrece otro checkout (el servidor también lo bloquea).
+  const hasLiveSubscription = activeStatus === 'active' || activeStatus === 'trialing' || activeStatus === 'past_due'
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -49,13 +53,14 @@ export default function PricingPage() {
         if (profile?.company_id) {
           const { data: company } = await supabase
             .from('companies')
-            .select('subscription_plan, subscription_status')
+            .select('subscription_plan, subscription_status, trial_used')
             .eq('id', profile.company_id)
             .single()
 
           if (company) {
             setActivePlan(company.subscription_plan)
             setActiveStatus(company.subscription_status)
+            setTrialUsed(!!company.trial_used)
           }
         }
       }
@@ -74,6 +79,12 @@ export default function PricingPage() {
           body: JSON.stringify({ plan }),
         })
         const data = await res.json()
+        if (res.status === 409) {
+          // Ya hay una suscripción activa o en prueba: llevar a gestionarla.
+          toast.error(data.error)
+          router.push('/dashboard/subscription')
+          return
+        }
         if (!res.ok) throw new Error(data.error ?? 'Error al iniciar el pago')
         if (data.url) router.push(data.url)
       } catch (err) {
@@ -96,13 +107,19 @@ export default function PricingPage() {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <div>
-            <p className="font-semibold">¡Suscripción completada con éxito!</p>
-            <p className="text-sm opacity-90">Tu plan ya está activo y puedes empezar a disfrutar de todas las funcionalidades.</p>
+            <p className="font-semibold">¡Listo! Tu suscripción quedó registrada.</p>
+            <p className="text-sm opacity-90">
+              {activeStatus === 'trialing'
+                ? 'Tu prueba de 5 días ya empezó. El primer cobro será automático al terminar la prueba; si cancelas antes, no pagas nada.'
+                : activeStatus === 'active'
+                  ? 'Tu plan ya está activo. Ya puedes analizar tus piezas.'
+                  : 'Estamos confirmando tu pago con Stripe. En unos segundos tu plan aparecerá activo; si no, recarga la página.'}
+            </p>
           </div>
         </div>
       )}
 
-      {activePlan && activeStatus === 'active' && (
+      {activePlan && hasLiveSubscription && (
         <div className="mb-8 p-4 rounded-xl border border-flame/30 bg-flame/5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-full bg-flame/10 text-flame-text flex items-center justify-center shrink-0 w-9 h-9">
@@ -111,7 +128,9 @@ export default function PricingPage() {
               </svg>
             </div>
             <div>
-              <p className="font-semibold text-sm text-zinc-900 dark:text-white">Suscripción Activa</p>
+              <p className="font-semibold text-sm text-zinc-900 dark:text-white">
+                {activeStatus === 'trialing' ? 'Prueba en curso' : activeStatus === 'past_due' ? 'Pago pendiente' : 'Suscripción activa'}
+              </p>
               <p className="text-xs text-muted-foreground">Tienes contratado el plan <span className="font-bold text-foreground">{plans.find((p) => p.plan_key === activePlan)?.display_name ?? 'WOW Score'}</span>.</p>
             </div>
           </div>
@@ -138,7 +157,8 @@ export default function PricingPage() {
 
       <div data-tour="pricing-plans" className={plans.length > 1 ? 'grid md:grid-cols-2 gap-6' : 'max-w-md mx-auto'}>
         {plans.map((plan) => {
-          const isCurrentActive = activePlan === plan.plan_key && (activeStatus === 'active' || activeStatus === 'trialing')
+          const isCurrentActive = activePlan === plan.plan_key && hasLiveSubscription
+          const priceText = `${formatPlanPrice(plan)} USD ${plan.billing_interval === 'year' ? 'al año' : 'al mes'}`
           const isLoading = isPending && loadingPlan === plan.plan_key
 
           return (
@@ -191,21 +211,30 @@ export default function PricingPage() {
 
               <Button
                 onClick={() => handleSubscribe(plan.plan_key)}
-                disabled={isPending || isCurrentActive || !loaded}
+                disabled={isPending || hasLiveSubscription || !loaded}
                 className={`w-full h-11 lg:h-9 ${
                   isCurrentActive
                     ? 'bg-zinc-100 text-zinc-500 hover:bg-zinc-100 dark:bg-zinc-800 dark:text-zinc-400'
                     : ''
                 }`}
               >
-                {isLoading ? 'Redirigiendo…' : isCurrentActive ? 'Plan actual' : 'Suscribirme'}
+                {isLoading
+                  ? 'Redirigiendo a Stripe…'
+                  : isCurrentActive
+                    ? 'Plan actual'
+                    : hasLiveSubscription
+                      ? 'Ya tienes un plan'
+                      : trialUsed
+                        ? 'Suscribirme'
+                        : 'Empezar prueba de 5 días'}
               </Button>
 
-              {!isCurrentActive && (
-                <p className="text-xs text-muted-foreground text-center -mt-2">
-                  Incluye 5 días de prueba con {plan.trial_credits} {plan.trial_credits === 1 ? 'evaluación gratis' : 'evaluaciones gratis'}.
-                  El cobro se hace solo al terminar la prueba, y puedes pagar antes si quieres.
-                </p>
+              {!hasLiveSubscription && (
+                <div className="text-xs text-muted-foreground text-center -mt-2 space-y-1">
+                  {pricingNote({ price: priceText, trialCredits: plan.trial_credits, withTrial: !trialUsed }).map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                </div>
               )}
             </div>
           )

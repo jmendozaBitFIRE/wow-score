@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Warning } from '@phosphor-icons/react'
 import { useToast } from '@/components/ui/toast'
 
-export function CancelButton() {
+export function CancelButton({ isTrial, endDate }: { isTrial: boolean; endDate: string }) {
   const toast = useToast()
   const [isPending, setIsPending] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
@@ -16,12 +16,20 @@ export function CancelButton() {
   async function handleCancel() {
     setIsPending(true)
     try {
-      await cancelSubscriptionAction()
-      toast.success('Suscripción cancelada exitosamente. Estará activa hasta el final del periodo facturado actual.')
+      const result = await cancelSubscriptionAction()
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        result.wasTrial
+          ? `Prueba cancelada. No se hará ningún cobro. Puedes seguir usando Wow Score hasta el ${endDate}.`
+          : `Suscripción cancelada. No habrá más cobros y tu plan sigue activo hasta el ${endDate}.`
+      )
       setShowConfirm(false)
       router.refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Ocurrió un error al cancelar.')
+    } catch {
+      toast.error('Ocurrió un error al cancelar. Intenta de nuevo.')
     } finally {
       setIsPending(false)
     }
@@ -35,7 +43,9 @@ export function CancelButton() {
           <span className="font-semibold text-sm">¿Confirmar cancelación?</span>
         </div>
         <p className="text-xs text-red-700/80 dark:text-red-400/80">
-          Tu suscripción seguirá activa hasta el final de tu período de facturación actual. Después de eso, tu plan se cambiará al plan gratuito y perderás los límites ampliados.
+          {isTrial
+            ? `No se hará ningún cobro a tu tarjeta. Puedes seguir usando tu prueba hasta el ${endDate}; después tu cuenta queda sin plan.`
+            : `No habrá más cobros. Tu plan y tus evaluaciones siguen activos hasta el ${endDate}; después tu cuenta queda sin plan.`}
         </p>
         <div className="flex gap-2">
           <Button
@@ -45,7 +55,7 @@ export function CancelButton() {
             onClick={handleCancel}
             disabled={isPending}
           >
-            {isPending ? 'Cancelando...' : 'Sí, cancelar suscripción'}
+            {isPending ? 'Cancelando…' : isTrial ? 'Sí, cancelar mi prueba' : 'Sí, cancelar suscripción'}
           </Button>
           <Button
             variant="outline"
@@ -67,7 +77,7 @@ export function CancelButton() {
       className="h-11 lg:h-8 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 dark:border-red-950/30 dark:hover:bg-red-950/20"
       onClick={() => setShowConfirm(true)}
     >
-      Cancelar suscripción
+      {isTrial ? 'Cancelar prueba (sin cobro)' : 'Cancelar suscripción'}
     </Button>
   )
 }
