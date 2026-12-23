@@ -1,6 +1,7 @@
 'use client'
 
 import { motion } from 'framer-motion'
+import { WHATSAPP_NUMBER } from '@/lib/site'
 
 // Declarado fuera del componente para evitar el error de "created during render"
 const WhatsAppIcon = () => (
@@ -15,9 +16,8 @@ const WhatsAppIcon = () => (
 )
 
 export function FloatingWhatsApp() {
-    const whatsappNumber = "524424693444"
     const whatsappMessage = encodeURIComponent("Hola WOW Score! Me gustaría obtener más información.")
-    const whatsappLink = `https://wa.me/${whatsappNumber}?text=${whatsappMessage}`
+    const whatsappLink = `https://wa.me/${WHATSAPP_NUMBER}?text=${whatsappMessage}`
 
     return (
         <motion.a

@@ -6,7 +6,11 @@ import { EvaluationResultCard } from '@/components/dashboard/EvaluationResultCar
 import { DownloadPdfButton } from '@/components/dashboard/DownloadPdfButton'
 import { getScriptExtension } from '@/lib/extract-text'
 
-export const metadata = { title: 'Análisis compartido — WowScore' }
+// noindex: quien tiene el enlace lo ve, pero no debe aparecer en Google.
+export const metadata = {
+  title: 'Análisis compartido — WowScore',
+  robots: { index: false, follow: false },
+}
 
 // Página pública, sin auth — solo accesible si visibility='public'.
 export default async function SharedResultPage({ params }: { params: Promise<{ id: string }> }) {

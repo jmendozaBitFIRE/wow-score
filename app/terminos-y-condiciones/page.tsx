@@ -1,6 +1,13 @@
 import Link from 'next/link'
 import { ArrowLeft, Shield, CalendarBlank } from '@phosphor-icons/react/ssr'
 import { LandingPageShell } from '@/components/landing/LandingPageShell'
+import { CONTACT_EMAIL } from '@/lib/site'
+
+export const metadata = {
+  title: 'Términos y condiciones — WOW Score',
+  description: 'Condiciones de uso de la plataforma WOW Score.',
+  alternates: { canonical: '/terminos-y-condiciones' },
+}
 
 // ── DATA ─────────────────────────────────────────────────────────────────────
 const TERMS_SECTIONS = [
@@ -172,10 +179,10 @@ export default function TerminosPage() {
           <p className="text-sm text-paper/60 leading-relaxed max-w-xl mx-auto">
             Si tienes dudas sobre estos términos, puedes contactarnos a{' '}
             <a
-              href="mailto:hola@wowscore.com"
+              href={`mailto:${CONTACT_EMAIL}`}
               className="text-flame hover:underline underline-offset-2 font-medium"
             >
-              hola@wowscore.com
+              {CONTACT_EMAIL}
             </a>
           </p>
         </div>
