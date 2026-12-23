@@ -23,7 +23,8 @@ export async function createTeamAction(
 
   if (error) {
     if (error.code === '23505') return { error: 'Ya existe un equipo con ese nombre.' }
-    return { error: error.message }
+    console.error('[teams] insert error:', error.message)
+    return { error: 'No se pudo crear el equipo. Intenta de nuevo.' }
   }
 
   revalidatePath('/dashboard/team')
@@ -42,7 +43,10 @@ export async function deleteTeamAction(teamId: string): Promise<void> {
   }
 
   const { error } = await admin.from('teams').delete().eq('id', teamId)
-  if (error) throw new Error(error.message)
+  if (error) {
+    console.error('[teams]', error.message)
+    throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+  }
 
   revalidatePath('/dashboard/team')
 }
@@ -66,10 +70,16 @@ export async function toggleTeamMemberAction(teamId: string, profileId: string, 
 
   if (add) {
     const { error } = await admin.from('team_members').insert({ team_id: teamId, profile_id: profileId })
-    if (error && error.code !== '23505') throw new Error(error.message) // 23505: ya estaba, no pasa nada
+    if (error && error.code !== '23505') { // 23505: ya estaba, no pasa nada
+      console.error('[teams]', error.message)
+      throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+    }
   } else {
     const { error } = await admin.from('team_members').delete().eq('team_id', teamId).eq('profile_id', profileId)
-    if (error) throw new Error(error.message)
+    if (error) {
+      console.error('[teams]', error.message)
+      throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+    }
   }
 
   revalidatePath('/dashboard/team')

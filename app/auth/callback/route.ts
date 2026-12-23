@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
+import { safeNextPath } from '@/lib/safe-redirect'
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url)
   const code = searchParams.get('code')
   // The 'next' param specifies where to redirect after successfully exchanging the code
-  const next = searchParams.get('next') ?? '/dashboard'
+  // Solo rutas internas: evita redirecciones abiertas como next=@evil.com o //evil.com
+  const next = safeNextPath(searchParams.get('next'))
 
   if (code) {
     const cookieStore = await cookies()

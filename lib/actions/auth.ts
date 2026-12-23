@@ -3,6 +3,8 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { getAppUrl } from '@/lib/app-url'
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/password'
 
 export type AuthState = { error?: string } | undefined
 
@@ -23,11 +25,13 @@ function translateAuthError(errorMsg: string): string {
   if (msg.includes('email not confirmed')) return 'Por favor, confirma tu correo electrónico antes de iniciar sesión. Revisa tu bandeja de entrada o spam.'
   if (msg.includes('invalid login credentials')) return 'El correo o la contraseña son incorrectos.'
   if (msg.includes('user already registered')) return 'Este correo electrónico ya está registrado. Intenta iniciar sesión.'
-  if (msg.includes('password should be at least')) return 'La contraseña es demasiado corta. Debe tener al menos 6 caracteres.'
+  if (msg.includes('password should be at least') || msg.includes('weak password')) return PASSWORD_TOO_SHORT
   if (msg.includes('rate limit')) return 'Demasiados intentos. Por favor espera un momento y vuelve a intentarlo.'
   if (msg.includes('should be different from the old password')) return 'La nueva contraseña debe ser diferente a la actual.'
   if (msg.includes('same password')) return 'La nueva contraseña debe ser diferente a la actual.'
-  return errorMsg // Retorna el mensaje original si no coincide con ninguno
+  // No se muestra el mensaje interno de Supabase al usuario; queda en los logs.
+  console.error('[auth] error no traducido:', errorMsg)
+  return 'No se pudo completar la operación. Intenta de nuevo.'
 }
 
 export async function registerAction(
@@ -42,8 +46,8 @@ export async function registerAction(
   if (!fullName || !companyName || !email || !password) {
     return { error: 'Todos los campos son requeridos.' }
   }
-  if (password.length < 6) {
-    return { error: 'La contraseña debe tener al menos 6 caracteres.' }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return { error: PASSWORD_TOO_SHORT }
   }
 
   const slug = slugify(companyName)
@@ -67,7 +71,12 @@ export async function registerAction(
   const supabase = await createClient()
 
   // 1. Crear usuario en Supabase Auth
-  const { data, error: signUpError } = await supabase.auth.signUp({ email, password })
+  const { data, error: signUpError } = await supabase.auth.signUp({
+    email,
+    password,
+    // El enlace de confirmación siempre vuelve al dominio oficial de la app.
+    options: { emailRedirectTo: `${getAppUrl()}/auth/callback?next=/dashboard` },
+  })
   if (signUpError) return { error: translateAuthError(signUpError.message) }
   if (!data.user) return { error: 'No se pudo crear el usuario.' }
 
@@ -89,7 +98,8 @@ export async function registerAction(
   if (companyError) {
     await admin.auth.admin.deleteUser(data.user.id)
     if (companyError.code === '23505') return { error: DUPLICATE_COMPANY_ERROR }
-    return { error: companyError.message }
+    console.error('[register] company insert error:', companyError.message)
+    return { error: 'No se pudo completar el registro. Intenta de nuevo.' }
   }
 
   // 3. Insertar profile. Si falla, limpiar tanto el auth.user como la company
@@ -105,7 +115,8 @@ export async function registerAction(
   if (profileError) {
     await admin.auth.admin.deleteUser(data.user.id)
     await admin.from('companies').delete().eq('id', company.id)
-    return { error: profileError.message }
+    console.error('[register] profile insert error:', profileError.message)
+    return { error: 'No se pudo completar el registro. Intenta de nuevo.' }
   }
 
   redirect('/login?registered=true')
@@ -136,20 +147,6 @@ export async function signOutAction() {
   redirect('/')
 }
 
-// Server Actions no tienen acceso directo a la URL del request; se deriva de
-// los headers de forwarding. Se usa para construir redirectTo de Supabase Auth
-// (reset de contraseña, invitación de miembros).
-export async function getOrigin(): Promise<string> {
-  const { headers } = await import('next/headers')
-  const headersList = await headers()
-
-  const protocol = headersList.get('x-forwarded-proto') || 'https'
-  const host = headersList.get('x-forwarded-host') || headersList.get('host')
-  const derivedOrigin = host ? `${protocol}://${host}` : null
-
-  return headersList.get('origin') || process.env.NEXT_PUBLIC_APP_URL || derivedOrigin || 'http://localhost:3000'
-}
-
 export async function forgotPasswordAction(
   _prevState: AuthState,
   formData: FormData
@@ -158,10 +155,10 @@ export async function forgotPasswordAction(
   if (!email) return { error: 'El email es requerido.' }
 
   const supabase = await createClient()
-  const origin = await getOrigin()
 
+  // Siempre NEXT_PUBLIC_APP_URL: la cabecera Origin la controla quien llama.
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${origin}/auth/callback?next=/reset-password`,
+    redirectTo: `${getAppUrl()}/auth/callback?next=/reset-password`,
   })
 
   if (error) return { error: translateAuthError(error.message) }
@@ -176,8 +173,8 @@ export async function updatePasswordAction(
   formData: FormData
 ): Promise<AuthState> {
   const password = formData.get('password') as string
-  if (!password || password.length < 6) {
-    return { error: 'La contraseña debe tener al menos 6 caracteres.' }
+  if (!password || password.length < MIN_PASSWORD_LENGTH) {
+    return { error: PASSWORD_TOO_SHORT }
   }
 
   const supabase = await createClient()

@@ -14,10 +14,11 @@ export function RatingWidget({ evaluationId }: { evaluationId: string }) {
     setIsPending(true)
     setError(null)
     try {
-      await rateEvaluationAction(evaluationId, value)
-      setRating(value)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo guardar la calificación.')
+      const result = await rateEvaluationAction(evaluationId, value)
+      if ('error' in result) setError(result.error)
+      else setRating(value)
+    } catch {
+      setError('No se pudo guardar la calificación.')
     } finally {
       setIsPending(false)
     }

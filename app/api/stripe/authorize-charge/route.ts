@@ -17,12 +17,17 @@ export async function POST(request: Request) {
   // Obtener el perfil y la company
   const { data: profile } = await createAdminClient()
     .from('profiles')
-    .select('company_id')
+    .select('company_id, role')
     .eq('id', user.id)
     .single()
 
   if (!profile) {
     return NextResponse.json({ error: 'Profile not found' }, { status: 404 })
+  }
+
+  // Igual que /api/stripe/portal: solo el owner decide sobre el cobro.
+  if (profile.role !== 'owner') {
+    return NextResponse.json({ error: 'Solo el propietario de la cuenta puede autorizar el cobro.' }, { status: 403 })
   }
 
   const { data: company } = await createAdminClient()
@@ -59,8 +64,8 @@ export async function POST(request: Request) {
     })
 
     return NextResponse.json({ success: true })
-  } catch (err: any) {
+  } catch (err) {
     console.error('Error authorizing charge:', err)
-    return NextResponse.json({ error: err.message || 'Error al procesar el cobro' }, { status: 500 })
+    return NextResponse.json({ error: 'No se pudo procesar el cobro. Intenta de nuevo.' }, { status: 500 })
   }
 }

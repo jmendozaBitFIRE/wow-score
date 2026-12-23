@@ -71,14 +71,14 @@ export function PasswordForm() {
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
           <label htmlFor="new_password" className={labelClass}>Nueva contraseña</label>
-          <input id="new_password" name="new_password" type="password" autoComplete="new-password" required minLength={6} className={inputClass} />
+          <input id="new_password" name="new_password" type="password" autoComplete="new-password" required minLength={8} className={inputClass} />
         </div>
         <div className="space-y-1">
           <label htmlFor="confirm_password" className={labelClass}>Confirmar nueva</label>
-          <input id="confirm_password" name="confirm_password" type="password" autoComplete="new-password" required minLength={6} className={inputClass} />
+          <input id="confirm_password" name="confirm_password" type="password" autoComplete="new-password" required minLength={8} className={inputClass} />
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">Mínimo 6 caracteres.</p>
+      <p className="text-xs text-muted-foreground">Mínimo 8 caracteres.</p>
       <div className="flex flex-wrap items-center gap-3">
         <Submit idle="Cambiar contraseña" busy="Cambiando…" />
         <Feedback state={state} />

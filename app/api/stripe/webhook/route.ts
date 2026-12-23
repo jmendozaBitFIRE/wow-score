@@ -82,6 +82,9 @@ export async function POST(request: Request) {
 
       if (event.type === 'customer.subscription.created' && dbStatus === 'trialing') {
         extraUpdates.trial_credits = plan?.trial_credits ?? 1
+        // La prueba se considera usada desde que empieza, aunque no se gaste el
+        // crédito: así quien cancela y vuelve no recibe otra prueba gratis.
+        extraUpdates.trial_used = true
       }
 
       await updateCompanySubscription(customerId, dbStatus, plan, extraUpdates)

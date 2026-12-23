@@ -4,10 +4,23 @@ import { stripe, isStripeLiveMode } from '@/lib/stripe'
 
 export const dynamic = 'force-dynamic'
 
+// Ruta pública: sin caché, cada visita (o un bot) consultaría Stripe por cada
+// plan. Se guarda 5 minutos en memoria de la instancia y en la CDN de Vercel.
+const CACHE_SECONDS = 300
+let cached: { body: unknown; expiresAt: number } | null = null
+
+function cachedResponse(body: unknown) {
+  return NextResponse.json(body, {
+    headers: { 'Cache-Control': `public, s-maxage=${CACHE_SECONDS}, stale-while-revalidate=${CACHE_SECONDS * 2}` },
+  })
+}
+
 // Planes públicos para la landing y /dashboard/pricing. Solo devuelve los
 // activos del mismo modo (pruebas/producción) que la llave de Stripe, y toma
 // el monto directo de Stripe para que nunca se desincronice.
 export async function GET() {
+  if (cached && cached.expiresAt > Date.now()) return cachedResponse(cached.body)
+
   try {
     const supabase = createAdminClient()
     const { data: dbPrices, error } = await supabase
@@ -52,7 +65,9 @@ export async function GET() {
       })
     )
 
-    return NextResponse.json({ prices })
+    const body = { prices }
+    cached = { body, expiresAt: Date.now() + CACHE_SECONDS * 1000 }
+    return cachedResponse(body)
   } catch (err) {
     console.error('Error in /api/stripe/prices:', err)
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 })

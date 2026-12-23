@@ -2,7 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
-import { getOrigin } from './auth'
+import { getAppUrl } from '@/lib/app-url'
 import { requireOwner, type Admin } from './require-owner'
 import { teamsEnabled } from '@/lib/features'
 
@@ -14,16 +14,16 @@ export type InviteState = { error?: string; success?: string } | undefined
 async function inviteAndCreateProfile(
   admin: Admin, email: string, companyId: string
 ): Promise<{ error: string } | { success: true }> {
-  const origin = await getOrigin()
   const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
-    redirectTo: `${origin}/auth/callback?next=/reset-password`,
+    redirectTo: `${getAppUrl()}/auth/callback?next=/reset-password`,
   })
 
   if (inviteError) {
     if (inviteError.message.toLowerCase().includes('already been registered')) {
       return { error: 'Este correo ya está registrado.' }
     }
-    return { error: inviteError.message }
+    console.error('[team] invite error:', inviteError.message)
+    return { error: 'No se pudo enviar la invitación. Intenta de nuevo.' }
   }
   if (!invited.user) return { error: 'No se pudo invitar al usuario.' }
 
@@ -35,7 +35,10 @@ async function inviteAndCreateProfile(
     role: 'member',
   })
 
-  if (profileError) return { error: profileError.message }
+  if (profileError) {
+    console.error('[team] profile insert error:', profileError.message)
+    return { error: 'No se pudo crear el perfil del miembro. Intenta de nuevo.' }
+  }
   return { success: true }
 }
 
@@ -104,10 +107,16 @@ export async function removeMemberAction(memberId: string): Promise<void> {
     .from('evaluations')
     .update({ profile_id: owner.userId })
     .eq('profile_id', memberId)
-  if (reassignError) throw new Error(reassignError.message)
+  if (reassignError) {
+    console.error('[team]', reassignError.message)
+    throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+  }
 
   const { error } = await admin.auth.admin.deleteUser(memberId)
-  if (error) throw new Error(error.message)
+  if (error) {
+    console.error('[team]', error.message)
+    throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+  }
 
   revalidatePath('/dashboard/team')
 }
@@ -140,7 +149,10 @@ export async function resendInviteAction(memberId: string): Promise<void> {
   }
 
   const { error: deleteError } = await admin.auth.admin.deleteUser(memberId)
-  if (deleteError) throw new Error(deleteError.message)
+  if (deleteError) {
+    console.error('[team]', deleteError.message)
+    throw new Error('No se pudo completar la operación. Intenta de nuevo.')
+  }
 
   const result = await inviteAndCreateProfile(admin, member.email, owner.companyId)
   if ('error' in result) throw new Error(result.error)

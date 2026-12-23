@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { isPathInFolder } from '@/lib/storage-path'
+import { storageFileHeaders } from '@/lib/file-signature'
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -31,8 +33,7 @@ export async function GET(request: Request) {
 
   // Validar que el archivo pertenezca al company_id del usuario actual
   // El formato del path es: company_id/user_id/timestamp-filename
-  const expectedPrefix = `${profile.company_id}/`
-  if (!path.startsWith(expectedPrefix)) {
+  if (!isPathInFolder(path, profile.company_id)) {
     return new NextResponse('Forbidden: Cross-tenant access denied', { status: 403 })
   }
 
@@ -49,9 +50,6 @@ export async function GET(request: Request) {
 
   // Devolver el binario al navegador con cabeceras para que cachee en el cliente
   return new NextResponse(await data.arrayBuffer(), {
-    headers: {
-      'Content-Type': data.type || 'application/octet-stream',
-      'Cache-Control': 'private, max-age=3600',
-    },
+    headers: storageFileHeaders(data.type, 'private, max-age=3600'),
   })
 }

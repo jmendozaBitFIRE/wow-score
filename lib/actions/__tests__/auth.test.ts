@@ -20,6 +20,14 @@ const state = vi.hoisted(() => ({
   deletedUserIds: [] as string[],
   deletedCompanyIds: [] as string[],
   redirectedTo: null as string | null,
+  signUpArgs: null as Record<string, unknown> | null,
+  resetArgs: null as { email: string; options: { redirectTo: string } } | null,
+  requestOrigin: 'https://evil.example',
+}))
+
+// Una petición con cabecera Origin falsa: los enlaces de correo no deben usarla.
+vi.mock('next/headers', () => ({
+  headers: () => Promise.resolve(new Headers({ origin: state.requestOrigin, host: 'evil.example' })),
 }))
 
 // registerAction() hace redirect() al final del camino feliz — fuera de un
@@ -36,7 +44,14 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: () =>
     Promise.resolve({
       auth: {
-        signUp: () => Promise.resolve(state.signUpResult),
+        signUp: (args: Record<string, unknown>) => {
+          state.signUpArgs = args
+          return Promise.resolve(state.signUpResult)
+        },
+        resetPasswordForEmail: (email: string, options: { redirectTo: string }) => {
+          state.resetArgs = { email, options }
+          return Promise.resolve({ error: null })
+        },
       },
     }),
 }))
@@ -84,7 +99,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-const { registerAction } = await import('../auth')
+const { registerAction, forgotPasswordAction } = await import('../auth')
 
 function formData(fields: Record<string, string>): FormData {
   const fd = new FormData()
@@ -150,7 +165,9 @@ describe('registerAction', () => {
 
     const result = await registerAction(undefined, formData(VALID_FIELDS))
 
-    expect(result?.error).toBe('boom')
+    // El mensaje interno de la base no llega al usuario (B2)
+    expect(result?.error).toBe('No se pudo completar el registro. Intenta de nuevo.')
+    expect(result?.error).not.toContain('boom')
     expect(state.deletedUserIds).toEqual(['user-1'])
     expect(state.deletedCompanyIds).toEqual(['company-1'])
   })
@@ -162,6 +179,32 @@ describe('registerAction', () => {
 
   it('rechaza contraseñas cortas', async () => {
     const result = await registerAction(undefined, formData({ ...VALID_FIELDS, password: '123' }))
-    expect(result?.error).toMatch(/al menos 6 caracteres/i)
+    expect(result?.error).toMatch(/al menos 8 caracteres/i)
+  })
+
+  it('rechaza contraseñas de 7 caracteres y acepta 8', async () => {
+    const short = await registerAction(undefined, formData({ ...VALID_FIELDS, password: '1234567' }))
+    expect(short?.error).toMatch(/al menos 8 caracteres/i)
+    await expect(registerAction(undefined, formData({ ...VALID_FIELDS, password: '12345678' }))).rejects.toThrow('NEXT_REDIRECT')
+  })
+
+  it('el enlace de confirmación usa NEXT_PUBLIC_APP_URL', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://score.wowagency.com.mx/')
+    await expect(registerAction(undefined, formData(VALID_FIELDS))).rejects.toThrow('NEXT_REDIRECT')
+    expect(state.signUpArgs).toMatchObject({
+      options: { emailRedirectTo: 'https://score.wowagency.com.mx/auth/callback?next=/dashboard' },
+    })
+    vi.unstubAllEnvs()
+  })
+})
+
+describe('forgotPasswordAction', () => {
+  it('arma el enlace con NEXT_PUBLIC_APP_URL e ignora la cabecera Origin', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://score.wowagency.com.mx')
+    await expect(forgotPasswordAction(undefined, formData({ email: 'a@b.com' }))).rejects.toThrow('NEXT_REDIRECT')
+    const redirectTo = (state.resetArgs as { options: { redirectTo: string } } | null)?.options.redirectTo
+    expect(redirectTo).toBe('https://score.wowagency.com.mx/auth/callback?next=/reset-password')
+    expect(redirectTo).not.toContain('evil.example')
+    vi.unstubAllEnvs()
   })
 })
