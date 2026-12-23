@@ -4,6 +4,7 @@ import { stripe } from '@/lib/stripe'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { findPlan, isAnnualPlan, type PlanRow } from '@/lib/plans'
 import { findLiveSubscription } from '@/lib/billing'
+import { recordConversion } from '@/lib/conversions'
 
 // Stripe necesita el body sin parsear para validar la firma
 export const dynamic = 'force-dynamic'
@@ -16,7 +17,7 @@ async function updateCompanySubscription(
   status: string,
   plan?: PlanRow | null,
   extraUpdates?: Record<string, unknown>
-) {
+): Promise<string | null> {
   const update: Record<string, unknown> = { subscription_status: status, ...extraUpdates }
   if (plan) {
     update.subscription_plan = plan.plan_key
@@ -37,7 +38,9 @@ async function updateCompanySubscription(
     // Cliente que no es de Wow Score (la cuenta de Stripe puede tener otros) o
     // de otro modo. No es un error que se arregle reintentando.
     console.warn('[webhook] ninguna empresa con ese stripe_customer_id', { customerId })
+    return null
   }
+  return data[0].id
 }
 
 // Intentar desde metadata primero, luego desde el price ID registrado en plan_prices.
@@ -83,7 +86,12 @@ async function handleEvent(admin: Admin, event: Stripe.Event): Promise<string | 
         extraUpdates.trial_used = true
       }
 
-      await updateCompanySubscription(admin, customerId, dbStatus, plan, extraUpdates)
+      const companyId = await updateCompanySubscription(admin, customerId, dbStatus, plan, extraUpdates)
+      if (companyId && event.type === 'customer.subscription.created' && dbStatus === 'trialing') {
+        await recordConversion(admin, {
+          event: 'trial_start', stripeId: sub.id, companyId, plan, livemode: event.livemode,
+        })
+      }
       return
     }
 
@@ -148,7 +156,14 @@ async function handleEvent(admin: Admin, event: Stripe.Event): Promise<string | 
         extraUpdates.credits_reset_at = null
       }
 
-      await updateCompanySubscription(admin, customerId, 'active', undefined, extraUpdates)
+      const companyId = await updateCompanySubscription(admin, customerId, 'active', undefined, extraUpdates)
+      // Compra = dinero cobrado. Una factura de $0 (cupón del 100%) no cuenta.
+      if (companyId && invoice.id && invoice.amount_paid > 0) {
+        await recordConversion(admin, {
+          event: 'purchase', stripeId: invoice.id, companyId, plan, livemode: event.livemode,
+          value: invoice.amount_paid / 100, currency: invoice.currency,
+        })
+      }
       return
     }
 

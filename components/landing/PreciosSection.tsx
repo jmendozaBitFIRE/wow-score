@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { track } from '@/lib/analytics'
 import { useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Check } from '@phosphor-icons/react'
@@ -162,6 +163,7 @@ function PlanCard({ plan }: { plan: PublicPlan }) {
 
       <Link
         href="/register"
+        onClick={() => track('sign_up_click', { button_location: 'precios' })}
         className="block w-full text-center bg-flame hover:bg-flame-strong text-on-flame font-bold tracking-[0.01em] text-sm px-6 py-4 rounded-xl transition duration-200 shadow-[0_4px_14px_rgba(246,101,2,0.15)] hover:shadow-[0_8px_24px_rgba(246,101,2,0.25)] hover:-translate-y-0.5"
       >
         Valida tu creatividad →

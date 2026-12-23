@@ -26,10 +26,10 @@ const supabaseWs = supabase.replace(/^http/, "ws");
 const csp = [
   `default-src 'self'`,
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://js.stripe.com https://www.googletagmanager.com https://tagmanager.google.com https://vercel.live`,
-  `style-src 'self' 'unsafe-inline' https://tagmanager.google.com https://fonts.googleapis.com`,
+  `style-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://tagmanager.google.com https://fonts.googleapis.com`,
   `img-src 'self' data: blob: ${supabase} https://*.stripe.com https://i.ytimg.com https://www.googletagmanager.com https://ssl.gstatic.com https://www.gstatic.com https://*.google-analytics.com https://*.analytics.google.com https://*.g.doubleclick.net https://www.google.com https://vercel.com https://vercel.live`,
   `font-src 'self' data: https://fonts.gstatic.com https://vercel.live`,
-  `connect-src 'self' ${supabase} ${supabaseWs} https://api.stripe.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://*.g.doubleclick.net https://vercel.live wss://ws-us3.pusher.com`,
+  `connect-src 'self' ${supabase} ${supabaseWs} https://api.stripe.com https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://*.g.doubleclick.net https://vercel.live wss://ws-us3.pusher.com`,
   `frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://www.youtube-nocookie.com https://www.youtube.com https://www.googletagmanager.com https://vercel.live`,
   `media-src 'self' blob:`,
   `worker-src 'self' blob:`,

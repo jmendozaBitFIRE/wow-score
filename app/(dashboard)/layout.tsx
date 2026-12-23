@@ -7,6 +7,7 @@ import { redirect } from 'next/navigation'
 import { signOutAction } from '@/lib/actions/auth'
 import { SidebarNav } from '@/components/dashboard/SidebarNav'
 import { MobileNav } from '@/components/dashboard/MobileNav'
+import { ConversionReporter } from '@/components/analytics/ConversionReporter'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -22,6 +23,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <div className="flex flex-col lg:flex-row lg:h-screen min-h-screen bg-zinc-50 dark:bg-black">
+      <ConversionReporter />
       {/* Nav móvil/tablet — hamburguesa + drawer, oculto en desktop (lg:) */}
       <MobileNav isAdmin={profile?.is_admin ?? false} userEmail={user.email ?? ''} userName={profile?.full_name ?? ''} />
 

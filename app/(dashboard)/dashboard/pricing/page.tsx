@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/supabase/client'
 import { useToast } from '@/components/ui/toast'
 import { planFeatures } from '@/lib/plans'
-import { usePlans, formatPlanPrice, planPeriod } from '@/components/pricing/usePlans'
+import { expectConversion, track } from '@/lib/analytics'
+import { usePlans, formatPlanPrice, planPeriod, type PublicPlan } from '@/components/pricing/usePlans'
 import { ProductTour } from '@/components/tour/ProductTour'
 import { pricingNote } from '@/lib/billing-copy'
 
@@ -69,14 +70,14 @@ export default function PricingPage() {
     loadPricingData()
   }, [])
 
-  async function handleSubscribe(plan: string) {
-    setLoadingPlan(plan)
+  async function handleSubscribe(plan: PublicPlan) {
+    setLoadingPlan(plan.plan_key)
     startTransition(async () => {
       try {
         const res = await fetch('/api/stripe/checkout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ plan }),
+          body: JSON.stringify({ plan: plan.plan_key }),
         })
         const data = await res.json()
         if (res.status === 409) {
@@ -86,7 +87,19 @@ export default function PricingPage() {
           return
         }
         if (!res.ok) throw new Error(data.error ?? 'Error al iniciar el pago')
-        if (data.url) router.push(data.url)
+        if (data.url) {
+          const price = Number(plan.price_amount)
+          track('begin_checkout', {
+            with_trial: !trialUsed,
+            ecommerce: {
+              currency: plan.currency.toUpperCase(),
+              value: price,
+              items: [{ item_id: plan.plan_key, item_name: plan.display_name, price, quantity: 1 }],
+            },
+          })
+          expectConversion()
+          router.push(data.url)
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Error inesperado')
       } finally {
@@ -210,7 +223,7 @@ export default function PricingPage() {
               </ul>
 
               <Button
-                onClick={() => handleSubscribe(plan.plan_key)}
+                onClick={() => handleSubscribe(plan)}
                 disabled={isPending || hasLiveSubscription || !loaded}
                 className={`w-full h-11 lg:h-9 ${
                   isCurrentActive

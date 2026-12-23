@@ -1,6 +1,7 @@
 'use client'
 
 import { motion } from 'framer-motion'
+import { track } from '@/lib/analytics'
 import { WHATSAPP_NUMBER } from '@/lib/site'
 
 // Declarado fuera del componente para evitar el error de "created during render"
@@ -22,6 +23,7 @@ export function FloatingWhatsApp() {
     return (
         <motion.a
             href={whatsappLink}
+            onClick={() => track('whatsapp_click', { button_location: 'floating' })}
             target="_blank"
             rel="noopener noreferrer"
             initial={{ scale: 0, opacity: 0 }}

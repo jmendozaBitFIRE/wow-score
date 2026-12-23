@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
     credits_reset_at: null,
   } as Record<string, unknown> | null,
   insertedEvaluation: null as Record<string, unknown> | null,
+  evaluationCount: 1 as number | null,
   openaiResult: {
     model: 'gpt-6.2-sol',
     score: 80,
@@ -88,6 +89,7 @@ vi.mock('@/lib/supabase/admin', () => ({
       }
       if (table === 'evaluations') {
         return {
+          select: () => ({ eq: () => Promise.resolve({ count: state.evaluationCount, error: null }) }),
           insert: (data: Record<string, unknown>) => {
             state.insertedEvaluation = data
             return {
@@ -262,6 +264,14 @@ describe('POST /api/analyze — selección de proveedor A/B', () => {
     expect(state.insertedEvaluation?.provider).toBe('claude')
     expect(state.callClaudeCalls).toBe(1)
     expect(state.callOpenAICalls).toBe(0)
+  })
+})
+
+describe('POST /api/analyze — primera evaluación', () => {
+  it.each([[1, true], [2, false], [null, false]])('con %s evaluaciones guardadas → %s', async (count, expected) => {
+    state.evaluationCount = count
+    const body = await (await POST(makeRequest(VALID_BODY))).json()
+    expect(body.first_evaluation).toBe(expected)
   })
 })
 
