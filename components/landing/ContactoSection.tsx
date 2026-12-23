@@ -1,10 +1,18 @@
 'use client'
 
 import Link from 'next/link'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Envelope, Phone, PaperPlaneRight } from '@phosphor-icons/react'
 import { useToast } from '@/components/ui/toast'
+import { CONTACT_LIMITS, validateContact, type ContactErrors, type ContactField } from '@/lib/contact-form'
+import {
+  CONTACT_EMAIL,
+  CONTACT_PHONE,
+  CONTACT_PHONE_LABEL,
+  INSTAGRAM_URL,
+  LINKEDIN_URL,
+} from '@/lib/site'
 
 const LinkedinIcon = ({ size = 18 }: { size?: number }) => (
     <svg
@@ -130,16 +138,79 @@ function SectionHeader({ isInView }: { isInView: boolean }) {
   )
 }
 
+const FIELD_ORDER: ContactField[] = ['name', 'email', 'phone', 'message', 'privacy']
+
+function FieldError({ field, errors }: { field: ContactField; errors: ContactErrors }) {
+  if (!errors[field]) return null
+  return (
+    <p id={`${field}-error`} className="text-sm text-red-300">
+      {errors[field]}
+    </p>
+  )
+}
+
 export function ContactoSection() {
   const toast = useToast()
   const sectionRef = useRef<HTMLElement>(null)
   const isInView = useInView(sectionRef, { once: true, margin: '-80px' })
   const [agreed, setAgreed] = useState(false)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false)
+  const [errors, setErrors] = useState<ContactErrors>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const startedAt = useRef(0)
+
+  useEffect(() => {
+    startedAt.current = Date.now()
+  }, [])
+
+  const showErrors = (form: HTMLFormElement, next: ContactErrors) => {
+    setErrors(next)
+    const first = FIELD_ORDER.find((f) => next[f])
+    const el = first && form.querySelector<HTMLElement>(`#${first}`)
+    if (!el) return
+    el.focus({ preventScroll: true })
+    // Al centro, para que el menú fijo no tape el campo.
+    el.scrollIntoView({ block: 'center' })
+  }
+
+  const fieldProps = (field: ContactField) => ({
+    'aria-invalid': errors[field] ? true : undefined,
+    'aria-describedby': errors[field] ? `${field}-error` : undefined,
+  })
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    // Aquí iría la lógica de envío del formulario (ej. fetch a una API)
-    toast.success("Formulario enviado con éxito.")
+    if (sending) return
+    const form = e.currentTarget
+    const values = { ...Object.fromEntries(new FormData(form)), privacy: agreed }
+
+    setFormError(null)
+    const check = validateContact(values)
+    if (!check.ok) return showErrors(form, check.errors)
+    setErrors({})
+
+    setSending(true)
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...values, elapsedMs: Date.now() - startedAt.current }),
+      })
+      const body: { ok?: boolean; error?: string; errors?: ContactErrors } = await res.json().catch(() => ({}))
+      if (res.ok && body.ok) {
+        form.reset()
+        setAgreed(false)
+        toast.success('Recibimos tu mensaje. Te responderemos por correo.')
+        return
+      }
+      if (body.errors) showErrors(form, body.errors)
+      setFormError(body.error ?? `No pudimos enviar tu mensaje. Escríbenos a ${CONTACT_EMAIL}.`)
+    } catch {
+      setFormError(`No hay conexión con el servidor. Revisa tu internet o escríbenos a ${CONTACT_EMAIL}.`)
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -167,27 +238,42 @@ export function ContactoSection() {
             className="lg:col-span-3 bg-white/[0.02] border border-white/10 rounded-[24px] p-8 md:p-10 transition-colors duration-300 hover:bg-white/[0.04] hover:border-white/20"
           >
             <h3 className="text-2xl font-heading font-bold mb-6">Envíanos un mensaje</h3>
-            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+            <form onSubmit={handleSubmit} noValidate className="relative flex flex-col gap-5">
+              {/* Trampa para bots: las personas no la ven ni llegan a ella con el teclado. */}
+              <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+                <label htmlFor="fax_alterno">No llenes este campo</label>
+                <input type="text" id="fax_alterno" name="fax_alterno" tabIndex={-1} autoComplete="off" />
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div className="flex flex-col gap-2">
                   <label htmlFor="name" className="text-sm font-medium text-white">Nombre y Apellido</label>
                   <input
                     type="text"
                     id="name"
+                    name="name"
+                    autoComplete="name"
+                    maxLength={CONTACT_LIMITS.name}
+                    {...fieldProps('name')}
                     required
                     className="bg-ink border border-white/40 focus:border-flame focus-visible:ring-2 focus-visible:ring-flame/50 text-white text-sm rounded-xl px-4 py-3 outline-none transition-colors w-full"
                     placeholder="Tu nombre y apellido"
                   />
+                  <FieldError field="name" errors={errors} />
                 </div>
                 <div className="flex flex-col gap-2">
                   <label htmlFor="email" className="text-sm font-medium text-paper">Correo electrónico</label>
                   <input
                     type="email"
                     id="email"
+                    name="email"
+                    autoComplete="email"
+                    maxLength={CONTACT_LIMITS.email}
+                    {...fieldProps('email')}
                     required
                     className="bg-ink border border-white/40 focus:border-flame focus-visible:ring-2 focus-visible:ring-flame/50 text-white text-sm rounded-xl px-4 py-3 outline-none transition-colors w-full"
                     placeholder="tu@correo.com"
                   />
+                  <FieldError field="email" errors={errors} />
                 </div>
               </div>
 
@@ -196,27 +282,37 @@ export function ContactoSection() {
                 <input
                   type="tel"
                   id="phone"
+                  name="phone"
+                  autoComplete="tel"
+                  maxLength={CONTACT_LIMITS.phone}
+                  {...fieldProps('phone')}
                   required
                   className="bg-ink border border-white/40 focus:border-flame focus-visible:ring-2 focus-visible:ring-flame/50 text-white text-sm rounded-xl px-4 py-3 outline-none transition-colors w-full"
-                  placeholder="+1 (234) 567-890"
+                  placeholder="+52 55 1234 5678"
                 />
+                <FieldError field="phone" errors={errors} />
               </div>
 
               <div className="flex flex-col gap-2">
                 <label htmlFor="message" className="text-sm font-medium text-paper">Mensaje</label>
                 <textarea
                   id="message"
+                  name="message"
+                  maxLength={CONTACT_LIMITS.message}
+                  {...fieldProps('message')}
                   required
                   rows={4}
                   className="bg-ink border border-white/40 focus:border-flame focus-visible:ring-2 focus-visible:ring-flame/50 text-white text-sm rounded-xl px-4 py-3 outline-none transition-colors w-full resize-none"
                   placeholder="¿En qué podemos ayudarte?"
                 />
+                <FieldError field="message" errors={errors} />
               </div>
 
               <div className="flex items-start gap-3 mt-2">
                 <input
                   type="checkbox"
                   id="privacy"
+                  {...fieldProps('privacy')}
                   checked={agreed}
                   onChange={(e) => setAgreed(e.target.checked)}
                   required
@@ -231,12 +327,20 @@ export function ContactoSection() {
                 </label>
               </div>
 
+              <FieldError field="privacy" errors={errors} />
+
+              {formError && (
+                <p role="alert" className="rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                  {formError}
+                </p>
+              )}
+
               <button
                 type="submit"
-                disabled={!agreed}
+                disabled={!agreed || sending}
                 className="mt-4 w-full bg-flame hover:bg-flame-strong disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed  text-on-flame font-bold tracking-[0.01em] text-sm px-6 py-4 rounded-xl transition duration-200 shadow-[0_4px_14px_rgba(246,101,2,0.15)] hover:shadow-[0_8px_24px_rgba(246,101,2,0.25)] hover:-translate-y-0.5 flex items-center justify-center gap-2"
               >
-                Enviar mensaje
+                {sending ? 'Enviando…' : 'Enviar mensaje'}
                 <PaperPlaneRight size={16} />
               </button>
             </form>
@@ -254,26 +358,26 @@ export function ContactoSection() {
               <h3 className="text-3xl font-heading font-bold mb-8 text-white">Contacta con soporte</h3>
               
               <div className="flex flex-col gap-6 mb-12">
-                <a href="mailto:hola@wowscore.com" className="flex items-center gap-4 group">
+                <a href={`mailto:${CONTACT_EMAIL}`} className="flex items-center gap-4 group">
                   <div className="w-12 h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center group-hover:bg-flame/20 group-hover:border-flame/50 transition-colors">
                     <Envelope size={20} className="text-flame" />
                   </div>
                   <div>
                     <p className="text-xs text-paper mb-1">Correo electrónico</p>
                     <p className="text-sm font-medium text-paper group-hover:text-flame transition-colors">
-                      hola@wowscore.com
+                      {CONTACT_EMAIL}
                     </p>
                   </div>
                 </a>
 
-                <a href="tel:+1234567890" className="flex items-center gap-4 group">
+                <a href={`tel:${CONTACT_PHONE}`} className="flex items-center gap-4 group">
                   <div className="w-12 h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center group-hover:bg-flame/20 group-hover:border-flame/50 transition-colors">
                     <Phone size={20} className="text-flame" />
                   </div>
                   <div>
                     <p className="text-xs text-paper mb-1">Teléfono</p>
                     <p className="text-sm font-medium text-paper group-hover:text-flame transition-colors">
-                      +1 (234) 567-890
+                      {CONTACT_PHONE_LABEL}
                     </p>
                   </div>
                 </a>
@@ -284,7 +388,7 @@ export function ContactoSection() {
               <p className="text-sm font-medium text-paper mb-4">Síguenos en redes</p>
               <div className="flex items-center gap-3">
                 <a
-                  href="#"
+                  href={INSTAGRAM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="Instagram"
@@ -293,7 +397,7 @@ export function ContactoSection() {
                   <InstagramIcon size={18} />
                 </a>
                 <a
-                  href="#"
+                  href={LINKEDIN_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="LinkedIn"

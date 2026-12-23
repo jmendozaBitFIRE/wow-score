@@ -1,6 +1,13 @@
 import Link from 'next/link'
 import { ArrowLeft, Lock, CalendarBlank } from '@phosphor-icons/react/ssr'
 import { LandingPageShell } from '@/components/landing/LandingPageShell'
+import { CONTACT_EMAIL } from '@/lib/site'
+
+export const metadata = {
+  title: 'Política de privacidad — WOW Score',
+  description: 'Qué datos personales recaba WOW Score, para qué se usan y cómo ejercer tus derechos ARCO.',
+  alternates: { canonical: '/politica-de-privacidad' },
+}
 
 // ── DATA ─────────────────────────────────────────────────────────────────────
 const PRIVACY_SECTIONS = [
@@ -57,7 +64,7 @@ const PRIVACY_SECTIONS = [
       'Cancelación — solicitar la eliminación de sus datos',
       'Oposición — negarse al tratamiento de sus datos',
     ],
-    note: 'Para ejercer estos derechos, envía un correo a correo@wow-score.com con el asunto "Derechos ARCO".',
+    note: `Para ejercer estos derechos, envía un correo a ${CONTACT_EMAIL} con el asunto "Derechos ARCO".`,
   },
   {
     number: '08',
@@ -88,7 +95,7 @@ const PRIVACY_SECTIONS = [
     title: 'Contacto',
     content:
       'Para cualquier duda, solicitud o aclaración relacionada con esta Política de Privacidad, puedes contactarnos directamente a:',
-    note: 'correo@wow-score.com',
+    note: CONTACT_EMAIL,
   },
   {
     number: '13',
@@ -213,10 +220,10 @@ export default function PrivacidadPage() {
           <p className="text-sm text-paper/60 leading-relaxed max-w-xl mx-auto">
             Si tienes dudas sobre nuestra política de privacidad, puedes contactarnos a{' '}
             <a
-              href="mailto:correo@wow-score.com"
+              href={`mailto:${CONTACT_EMAIL}`}
               className="text-flame hover:underline underline-offset-2 font-medium"
             >
-              correo@wow-score.com
+              {CONTACT_EMAIL}
             </a>
           </p>
         </div>

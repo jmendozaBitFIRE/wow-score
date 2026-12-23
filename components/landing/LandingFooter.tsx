@@ -5,6 +5,7 @@ import Image from 'next/image'
 import { useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Envelope, Phone, ArrowUpRight } from '@phosphor-icons/react'
+import { CONTACT_EMAIL, CONTACT_PHONE, CONTACT_PHONE_LABEL, INSTAGRAM_URL, LINKEDIN_URL } from '@/lib/site'
 
 // ── ICONS ────────────────────────────────────────────────────────────────────
 const LinkedinIcon = ({ size = 18 }: { size?: number }) => (
@@ -62,12 +63,12 @@ const LEGAL_LINKS = [
 const SOCIAL_LINKS = [
   {
     label: 'Instagram',
-    href: '#',
+    href: INSTAGRAM_URL,
     icon: InstagramIcon,
   },
   {
     label: 'LinkedIn',
-    href: '#',
+    href: LINKEDIN_URL,
     icon: LinkedinIcon,
   },
 ]
@@ -186,7 +187,7 @@ function FooterContact() {
       <div className="flex flex-col gap-3 w-fit max-w-full">
         {/* Email */}
         <a
-          href="mailto:hola@wowscore.com"
+          href={`mailto:${CONTACT_EMAIL}`}
           className="group flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white/[0.02] border border-white/10 hover:bg-flame/10 hover:border-flame/30 transition duration-300"
         >
           <div className="w-8 h-8 rounded-full bg-flame/10 border border-flame/20 flex items-center justify-center shrink-0 group-hover:bg-flame group-hover:border-flame transition-colors">
@@ -195,14 +196,14 @@ function FooterContact() {
           <div className="flex flex-col">
             <span className="text-[10px] text-paper font-medium leading-tight">Escríbenos</span>
             <span className="text-[12px] text-paper font-semibold group-hover:text-flame transition-colors whitespace-nowrap">
-              hola@wowscore.com
+              {CONTACT_EMAIL}
             </span>
           </div>
         </a>
 
         {/* Phone */}
         <a
-          href="tel:+1234567890"
+          href={`tel:${CONTACT_PHONE}`}
           className="group flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white/[0.02] border border-white/10 hover:bg-flame/10 hover:border-flame/30 transition duration-300"
         >
           <div className="w-8 h-8 rounded-full bg-flame/10 border border-flame/20 flex items-center justify-center shrink-0 group-hover:bg-flame group-hover:border-flame transition-colors">
@@ -211,7 +212,7 @@ function FooterContact() {
           <div className="flex flex-col">
             <span className="text-[10px] text-paper font-medium leading-tight">Llámanos</span>
             <span className="text-[12px] text-paper font-semibold group-hover:text-flame transition-colors whitespace-nowrap">
-              +1 (234) 567-890
+              {CONTACT_PHONE_LABEL}
             </span>
           </div>
         </a>
