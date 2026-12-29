@@ -77,6 +77,8 @@ export async function ensureStripeCustomer(
     email: profile.email,
     name: profile.full_name ?? undefined,
     metadata: { company_id: company.id },
+    // Idioma de los recibos y facturas que manda Stripe.
+    preferred_locales: ['es-419', 'es'],
   })
 
   const { error } = await admin

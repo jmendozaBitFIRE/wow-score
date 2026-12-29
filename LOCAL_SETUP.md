@@ -43,7 +43,7 @@ cp .env.local.example .env.local
 | `OPENAI_API_KEY` | platform.openai.com/api-keys (análisis con `gpt-6.2-sol` e imagen alternativa con `gpt-image-2.6-flare`) |
 | `ANTHROPIC_API_KEY` | platform.claude.com → API keys (análisis con `claude-sonnet-5-6`; el SDK la lee solo, el código no la nombra) |
 | `BREVO_API_KEY` | Brevo → Configuración → SMTP y API → Claves API. La usa el formulario de contacto (`/api/contact`); sin ella el formulario muestra un error |
-| `CRON_SECRET` | Opcional en local. Protege `/api/cron/cleanup-invites`; cualquier texto largo |
+| `CRON_SECRET` | Opcional en local. Protege las tareas diarias (`/api/cron/*`); cualquier texto largo |
 | `STRIPE_SECRET_KEY` | Stripe Dashboard → Developers → API keys → Secret |
 | `STRIPE_WEBHOOK_SECRET` | Ver sección Stripe Webhook más abajo |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Stripe Dashboard → Developers → API keys → Publishable |
